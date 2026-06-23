@@ -1,0 +1,382 @@
+import AppKit
+import Combine
+import SwiftUI
+
+// MARK: - NotchWindowManager
+
+final class NotchWindowManager: NSObject {
+    private var window: NotchWindow?
+    private var hostingController: NSHostingController<NotchOverlayView>?
+    private let settings = NotchSettings.shared
+    private var mouseMonitor: Any?
+    private var localClickMonitor: Any?
+    private var globalClickMonitor: Any?
+    private var isExpanded = false
+    private var proximityWork: DispatchWorkItem?
+    private var collapseWorkItem: DispatchWorkItem?
+    private var currentScreenID: String?
+    private var settingsObserver: AnyCancellable?
+
+    func showOverlay() {
+        guard window == nil else { return }
+
+        let hosting = NSHostingController(rootView: NotchOverlayView())
+        hosting.view.wantsLayer = true
+
+        let win = NotchWindow(
+            contentRect: .zero,
+            styleMask: [.borderless],
+            backing: .buffered,
+            defer: false
+        )
+        win.isReleasedWhenClosed = false
+        win.contentView = hosting.view
+
+        hostingController = hosting
+        window = win
+
+        syncScreenMetrics()
+        observeSettings()
+        positionWindow(animated: false)
+        win.alphaValue = 1
+        win.orderFrontRegardless()
+        startEventMonitoring()
+
+        NotificationCenter.default.addObserver(
+            self,
+            selector: #selector(screensDidChange),
+            name: NSApplication.didChangeScreenParametersNotification,
+            object: nil
+        )
+        // A file dragged onto the notch asks the window to open the shelf.
+        NotificationCenter.default.addObserver(
+            self,
+            selector: #selector(handleRequestExpand),
+            name: .notchRequestExpand,
+            object: nil
+        )
+    }
+
+    func tearDown() {
+        stopEventMonitoring()
+        collapseWorkItem?.cancel()
+        NotificationCenter.default.removeObserver(self)
+        settingsObserver?.cancel()
+        settingsObserver = nil
+        window?.orderOut(nil)
+        window = nil
+        hostingController = nil
+    }
+
+    // MARK: - Positioning
+
+    private func positionWindow(animated: Bool) {
+        guard let screen = overlayScreen(), let win = window else { return }
+        // Small pill when idle, larger card when hovered. The window grows downward
+        // from the notch; the pill animates into the card.
+        let size = isExpanded ? NotchMetrics.expandedSize(for: screen)
+                              : NotchMetrics.collapsedSize(for: screen)
+        let rect = frameRect(for: size, screen: screen)
+        if animated {
+            NSAnimationContext.runAnimationGroup { ctx in
+                ctx.duration = 0.28
+                if self.isExpanded {
+                    ctx.timingFunction = CAMediaTimingFunction(controlPoints: 0.2, 0.9, 0.35, 1.0)  // spring-like expand
+                } else {
+                    ctx.timingFunction = CAMediaTimingFunction(controlPoints: 0.4, 0.0, 0.55, 0.95) // snappy collapse
+                }
+                win.animator().setFrame(rect, display: true)
+            }
+        } else {
+            win.setFrame(rect, display: true)
+        }
+    }
+
+    private func frameRect(for size: NSSize, screen: NSScreen) -> NSRect {
+        // Flush to the top edge: the window covers the notch band and the strip just
+        // below it where the pill slides out on hover.
+        let x = (NotchMetrics.centerX(for: screen) - size.width / 2).rounded()
+        let y = (screen.frame.maxY - size.height).rounded()
+        return NSRect(x: x, y: y, width: size.width, height: size.height)
+    }
+
+    private func observeSettings() {
+        settingsObserver?.cancel()
+        settingsObserver = settings.objectWillChange
+            .receive(on: RunLoop.main)
+            .sink { [weak self] in
+                guard let self else { return }
+                if self.settings.isPinned {
+                    self.expand(animated: true)
+                }
+                self.positionWindow(animated: false)
+            }
+    }
+
+    // MARK: - Event monitoring
+
+    private func startEventMonitoring() {
+        stopEventMonitoring()
+
+        mouseMonitor = NSEvent.addGlobalMonitorForEvents(matching: .mouseMoved) { [weak self] _ in
+            guard let self else { return }
+            // Cheap early-out: while collapsed, ignore cursor movement that is nowhere
+            // near the notch so we don't schedule proximity work across the whole screen.
+            // The expand zone only reaches a few points below the pill, so a 120pt margin
+            // never misses an approach.
+            if !self.isExpanded, let win = self.window,
+               NSEvent.mouseLocation.y < win.frame.minY - 120 {
+                return
+            }
+            self.proximityWork?.cancel()
+            let work = DispatchWorkItem { [weak self] in self?.evaluateCursorProximity() }
+            self.proximityWork = work
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.012, execute: work)
+        }
+
+        localClickMonitor = NSEvent.addLocalMonitorForEvents(matching: .leftMouseDown) { [weak self] event in
+            self?.handleMouseDown(at: NSEvent.mouseLocation)
+            return event
+        }
+
+        globalClickMonitor = NSEvent.addGlobalMonitorForEvents(matching: .leftMouseDown) { [weak self] _ in
+            self?.handleMouseDown(at: NSEvent.mouseLocation)
+        }
+    }
+
+    private func stopEventMonitoring() {
+        if let m = mouseMonitor {
+            NSEvent.removeMonitor(m)
+            mouseMonitor = nil
+        }
+        if let m = localClickMonitor {
+            NSEvent.removeMonitor(m)
+            localClickMonitor = nil
+        }
+        if let m = globalClickMonitor {
+            NSEvent.removeMonitor(m)
+            globalClickMonitor = nil
+        }
+    }
+
+    private func evaluateCursorProximity() {
+        guard let screen = overlayScreen(), let win = window else { return }
+        let mouse = NSEvent.mouseLocation
+        if screenIdentifier(for: screen) != currentScreenID {
+            syncScreenMetrics()
+            positionWindow(animated: false)
+        }
+
+        if settings.expandOnHover {
+            if settings.isPinned {
+                expand(animated: false)
+                return
+            }
+
+            let expandZone: NSRect
+            if isExpanded {
+                // Generous keep-alive once the card is open so it doesn't flicker shut.
+                expandZone = win.frame.insetBy(dx: -14, dy: -14)
+            } else {
+                // Tight rect around just the notch, so the card only opens when the
+                // cursor is genuinely near the notch, not the whole pill width.
+                expandZone = NotchMetrics.triggerRect(for: screen)
+            }
+
+            if expandZone.contains(mouse) {
+                expand(animated: true)
+            } else {
+                scheduleCollapseIfNeeded()
+            }
+        } else if isExpanded, !win.frame.insetBy(dx: -8, dy: -8).contains(mouse) {
+            scheduleCollapseIfNeeded()
+        }
+    }
+
+    private func handleMouseDown(at point: NSPoint) {
+        guard let win = window else { return }
+
+        if isExpanded {
+            if !win.frame.contains(point) && !settings.isPinned {
+                collapse(animated: true)
+            }
+            return
+        }
+
+        guard !settings.expandOnHover, win.frame.contains(point) else { return }
+        expand(animated: true)
+    }
+
+    @objc private func handleRequestExpand() {
+        expand(animated: true)
+    }
+
+    private func expand(animated: Bool) {
+        collapseWorkItem?.cancel()
+        guard !isExpanded else { return }
+        isExpanded = true
+        NotificationCenter.default.post(name: .notchExpand, object: nil)
+        positionWindow(animated: animated)
+    }
+
+    private func collapse(animated: Bool) {
+        collapseWorkItem?.cancel()
+        guard !settings.isPinned else {
+            if !isExpanded {
+                isExpanded = true
+                NotificationCenter.default.post(name: .notchExpand, object: nil)
+                positionWindow(animated: animated)
+            }
+            return
+        }
+        guard isExpanded else { return }
+        isExpanded = false
+        NotificationCenter.default.post(name: .notchCollapse, object: nil)
+        positionWindow(animated: animated)
+    }
+
+    private func scheduleCollapseIfNeeded() {
+        guard isExpanded, !settings.isPinned else { return }
+
+        collapseWorkItem?.cancel()
+        let delay = settings.collapseDelay
+        guard delay > 0 else {
+            collapse(animated: true)
+            return
+        }
+
+        let work = DispatchWorkItem { [weak self] in
+            guard let self, let win = self.window else { return }
+            guard !win.frame.insetBy(dx: -10, dy: -10).contains(NSEvent.mouseLocation) else { return }
+            self.collapse(animated: true)
+        }
+        collapseWorkItem = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + delay, execute: work)
+    }
+
+    private func syncScreenMetrics() {
+        guard let screen = overlayScreen() else { return }
+        currentScreenID = screenIdentifier(for: screen)
+        settings.notchGapWidth = NotchMetrics.notchWidth(for: screen)
+        settings.notchBandHeight = NotchMetrics.notchHeight(for: screen)
+    }
+
+    private func overlayScreen() -> NSScreen? {
+        let mouseLocation = NSEvent.mouseLocation
+        if let hoveredNotched = NSScreen.screens.first(where: { $0.frame.contains(mouseLocation) && NotchMetrics.hasNotch(on: $0) }) {
+            return hoveredNotched
+        }
+        if let dedicatedNotchScreen = NSScreen.screens.first(where: { NotchMetrics.hasNotch(on: $0) }) {
+            return dedicatedNotchScreen
+        }
+        if let hoveredScreen = NSScreen.screens.first(where: { $0.frame.contains(mouseLocation) }) {
+            return hoveredScreen
+        }
+        return NSScreen.main ?? NSScreen.screens.first
+    }
+
+    private func screenIdentifier(for screen: NSScreen) -> String {
+        let number = screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber
+        return number?.stringValue ?? NSStringFromRect(screen.frame)
+    }
+
+    // MARK: - Screen change
+
+    @objc private func screensDidChange(_ note: Notification) {
+        syncScreenMetrics()
+        positionWindow(animated: false)
+    }
+}
+
+// MARK: - Metrics
+
+enum NotchMetrics {
+    /// `true` on MacBook Pro / Air models with a hardware notch (macOS 13+).
+    static func hasNotch(on screen: NSScreen) -> Bool {
+        if #available(macOS 13.0, *) {
+            return screen.safeAreaInsets.top > 0
+        }
+        return false
+    }
+
+    static func centerX(for screen: NSScreen) -> CGFloat {
+        screen.frame.midX
+    }
+
+    /// Width of the physical camera notch, measured as the gap between the
+    /// auxiliary top-left and top-right screen areas (macOS 12+).
+    /// Falls back to 162 pt on displays without a notch or older OS.
+    static func notchWidth(for screen: NSScreen) -> CGFloat {
+        if #available(macOS 12.0, *) {
+            let leftW  = screen.auxiliaryTopLeftArea?.width  ?? 0
+            let rightW = screen.auxiliaryTopRightArea?.width ?? 0
+            let gap    = screen.frame.width - leftW - rightW
+            if gap > 60 && gap < 400 { return gap }  // sanity-clamp
+        }
+        return hasNotch(on: screen) ? 162 : 0
+    }
+
+    /// Height of the physical notch / menu-bar inset, so the overlay can hang
+    /// just below it rather than disappearing behind the camera housing.
+    static func notchHeight(for screen: NSScreen) -> CGFloat {
+        if #available(macOS 12.0, *) {
+            let inset = screen.safeAreaInsets.top
+            if inset > 0 { return inset }
+        }
+        return 0
+    }
+
+    /// Idle window: covers just the camera-notch footprint plus a short strip below,
+    /// so it can catch file drags and HUD content without blocking the menu-bar ears.
+    static func collapsedSize(for screen: NSScreen) -> NSSize {
+        let notchW = notchWidth(for: screen)
+        let width = max(notchW > 0 ? notchW : 200, 180)
+        let height = max(notchHeight(for: screen), 32) + 40
+        return NSSize(width: width, height: height)
+    }
+
+    /// Hovered window: the stacked card (music controls + clipboard) that drops down
+    /// below the notch.
+    static func expandedSize(for screen: NSScreen) -> NSSize {
+        // Constant size across tabs; each pane fills it, so no resizing on tab switch.
+        let height = max(notchHeight(for: screen), 32) + 280
+        return NSSize(width: 410, height: height)
+    }
+
+    /// Tight rect hugging just the notch. The card only opens while the cursor is
+    /// inside this, so hovering near (but not at) the notch does nothing.
+    static func triggerRect(for screen: NSScreen) -> NSRect {
+        let notchW = notchWidth(for: screen)
+        let width = (notchW > 0 ? notchW : 180) + 20
+        let height = max(notchHeight(for: screen), 22) + 14
+        let x = centerX(for: screen) - width / 2
+        let y = screen.frame.maxY - height
+        return NSRect(x: x, y: y, width: width, height: height)
+    }
+}
+
+// MARK: - Custom NSWindow subclass
+
+final class NotchWindow: NSWindow {
+    override var canBecomeKey: Bool { true }
+    override var canBecomeMain: Bool { false }
+
+    override init(
+        contentRect: NSRect,
+        styleMask style: NSWindow.StyleMask,
+        backing backingStoreType: NSWindow.BackingStoreType,
+        defer flag: Bool
+    ) {
+        super.init(contentRect: contentRect, styleMask: style, backing: backingStoreType, defer: flag)
+        isOpaque = false
+        backgroundColor = .clear
+        // Always interactive: while idle the window only covers the camera-notch
+        // dead zone (no menu-bar items live there), so it can receive file drags
+        // without blocking anything.
+        ignoresMouseEvents = false
+        isMovableByWindowBackground = false
+        level = .statusBar
+        collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
+        hasShadow = false
+    }
+}

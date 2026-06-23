@@ -10,27 +10,43 @@ import XCTest
 
 final class notchifyTests: XCTestCase {
 
-    override func setUpWithError() throws {
-        // Put setup code here. This method is called before the invocation of each test method in the class.
+    func testOverlayStatePinnedPreventsCollapse() {
+        var model = OverlayStateModel()
+
+        model.handleHover(insideExpandZone: true, expandOnHover: true)
+        XCTAssertTrue(model.isExpanded)
+
+        model.setPinned(true)
+        model.handleHover(insideExpandZone: false, expandOnHover: true)
+        model.handleOutsideClick()
+
+        XCTAssertTrue(model.isPinned)
+        XCTAssertTrue(model.isExpanded)
     }
 
-    override func tearDownWithError() throws {
-        // Put teardown code here. This method is called after the invocation of each test method in the class.
-    }
-
-    func testExample() throws {
-        // This is an example of a functional test case.
-        // Use XCTAssert and related functions to verify your tests produce the correct results.
-        // Any test you write for XCTest can be annotated as throws and async.
-        // Mark your test throws to produce an unexpected failure when your test encounters an uncaught error.
-        // Mark your test async to allow awaiting for asynchronous code to complete. Check the results with assertions afterwards.
-    }
-
-    func testPerformanceExample() throws {
-        // This is an example of a performance test case.
-        self.measure {
-            // Put the code you want to measure the time of here.
+    func testFileShelfPersistsBetweenInstances() throws {
+        let suiteName = "nookflow.tests.shelf.\(UUID().uuidString)"
+        guard let defaults = UserDefaults(suiteName: suiteName) else {
+            XCTFail("Unable to create test UserDefaults suite")
+            return
         }
-    }
 
+        let tempDir = URL(fileURLWithPath: NSTemporaryDirectory(), isDirectory: true)
+            .appendingPathComponent(UUID().uuidString, isDirectory: true)
+        try FileManager.default.createDirectory(at: tempDir, withIntermediateDirectories: true)
+        let tempFile = tempDir.appendingPathComponent("sample.txt")
+        try "hello".write(to: tempFile, atomically: true, encoding: .utf8)
+
+        let key = "nookflow.tests.shelf.entries"
+        let writer = FileShelfStore(defaults: defaults, key: key)
+        writer.addFile(at: tempFile)
+        XCTAssertEqual(writer.entries.count, 1)
+
+        let reader = FileShelfStore(defaults: defaults, key: key)
+        XCTAssertEqual(reader.entries.count, 1)
+        XCTAssertEqual(reader.entries.first?.path, tempFile.path)
+
+        defaults.removePersistentDomain(forName: suiteName)
+        try? FileManager.default.removeItem(at: tempDir)
+    }
 }

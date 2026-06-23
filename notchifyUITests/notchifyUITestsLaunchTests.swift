@@ -6,6 +6,7 @@
 //
 
 import XCTest
+import AppKit
 
 final class notchifyUITestsLaunchTests: XCTestCase {
 
@@ -15,6 +16,7 @@ final class notchifyUITestsLaunchTests: XCTestCase {
 
     override func setUpWithError() throws {
         continueAfterFailure = false
+        terminateExistingNotchifyInstance()
     }
 
     @MainActor
@@ -29,5 +31,26 @@ final class notchifyUITestsLaunchTests: XCTestCase {
         attachment.name = "Launch Screen"
         attachment.lifetime = .keepAlways
         add(attachment)
+    }
+}
+
+private func terminateExistingNotchifyInstance() {
+    let bundleID = "com.extro.notchify"
+    let running = NSRunningApplication.runningApplications(withBundleIdentifier: bundleID)
+    guard !running.isEmpty else { return }
+
+    for app in running {
+        _ = app.terminate()
+    }
+
+    let deadline = Date().addingTimeInterval(3)
+    while Date() < deadline {
+        let stillRunning = NSRunningApplication.runningApplications(withBundleIdentifier: bundleID)
+        if stillRunning.isEmpty { return }
+        RunLoop.current.run(until: Date().addingTimeInterval(0.1))
+    }
+
+    for app in NSRunningApplication.runningApplications(withBundleIdentifier: bundleID) {
+        app.forceTerminate()
     }
 }

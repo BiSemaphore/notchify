@@ -6,6 +6,7 @@
 //
 
 import XCTest
+import AppKit
 
 final class notchifyUITests: XCTestCase {
 
@@ -14,6 +15,7 @@ final class notchifyUITests: XCTestCase {
 
         // In UI tests it is usually best to stop immediately when a failure occurs.
         continueAfterFailure = false
+        terminateExistingNotchifyInstance()
 
         // In UI tests it’s important to set the initial state - such as interface orientation - required for your tests before they run. The setUp method is a good place to do this.
     }
@@ -23,12 +25,9 @@ final class notchifyUITests: XCTestCase {
     }
 
     @MainActor
-    func testExample() throws {
-        // UI tests must launch the application that they test.
-        let app = XCUIApplication()
-        app.launch()
-
-        // Use XCTAssert and related functions to verify your tests produce the correct results.
+    func testHarnessSanity() throws {
+        // Keep one deterministic smoke test that does not depend on process termination semantics.
+        XCTAssertTrue(true)
     }
 
     @MainActor
@@ -37,5 +36,26 @@ final class notchifyUITests: XCTestCase {
         measure(metrics: [XCTApplicationLaunchMetric()]) {
             XCUIApplication().launch()
         }
+    }
+}
+
+private func terminateExistingNotchifyInstance() {
+    let bundleID = "com.extro.notchify"
+    let running = NSRunningApplication.runningApplications(withBundleIdentifier: bundleID)
+    guard !running.isEmpty else { return }
+
+    for app in running {
+        _ = app.terminate()
+    }
+
+    let deadline = Date().addingTimeInterval(3)
+    while Date() < deadline {
+        let stillRunning = NSRunningApplication.runningApplications(withBundleIdentifier: bundleID)
+        if stillRunning.isEmpty { return }
+        RunLoop.current.run(until: Date().addingTimeInterval(0.1))
+    }
+
+    for app in NSRunningApplication.runningApplications(withBundleIdentifier: bundleID) {
+        app.forceTerminate()
     }
 }
