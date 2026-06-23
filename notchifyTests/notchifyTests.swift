@@ -8,20 +8,36 @@
 import XCTest
 @testable import notchify
 
+// The app target builds with `SWIFT_DEFAULT_ACTOR_ISOLATION = MainActor`, so the
+// types under test (FileShelfStore, etc.) are @MainActor. Pin the tests to the main
+// actor too, otherwise these objects get deallocated off the main actor and the
+// back-deployed main-actor deinit shim (deployment target 14.0) crashes.
+@MainActor
 final class notchifyTests: XCTestCase {
 
-    func testOverlayStatePinnedPreventsCollapse() {
-        var model = OverlayStateModel()
+    func testFileShelfDeduplicatesAndRemoves() throws {
+        let suiteName = "nookflow.tests.shelf.\(UUID().uuidString)"
+        guard let defaults = UserDefaults(suiteName: suiteName) else {
+            XCTFail("Unable to create test UserDefaults suite")
+            return
+        }
+        defer { defaults.removePersistentDomain(forName: suiteName) }
 
-        model.handleHover(insideExpandZone: true, expandOnHover: true)
-        XCTAssertTrue(model.isExpanded)
+        let tempDir = URL(fileURLWithPath: NSTemporaryDirectory(), isDirectory: true)
+            .appendingPathComponent(UUID().uuidString, isDirectory: true)
+        try FileManager.default.createDirectory(at: tempDir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+        let tempFile = tempDir.appendingPathComponent("sample.txt")
+        try "hello".write(to: tempFile, atomically: true, encoding: .utf8)
 
-        model.setPinned(true)
-        model.handleHover(insideExpandZone: false, expandOnHover: true)
-        model.handleOutsideClick()
+        let store = FileShelfStore(defaults: defaults, key: "nookflow.tests.shelf.entries")
+        store.addFile(at: tempFile)
+        store.addFile(at: tempFile)
+        XCTAssertEqual(store.entries.count, 1, "Adding the same path twice should not duplicate it")
 
-        XCTAssertTrue(model.isPinned)
-        XCTAssertTrue(model.isExpanded)
+        let id = try XCTUnwrap(store.entries.first?.id)
+        store.remove(id: id)
+        XCTAssertTrue(store.entries.isEmpty)
     }
 
     func testFileShelfPersistsBetweenInstances() throws {

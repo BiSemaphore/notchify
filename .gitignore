@@ -27,3 +27,6 @@ xcuserdata/
 *.ipa
 *.dSYM.zip
 *.dSYM
+
+# Marketing assets (kept local, not part of the OSS product repo)
+marketing/

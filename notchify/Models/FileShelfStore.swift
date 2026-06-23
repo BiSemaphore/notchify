@@ -26,6 +26,12 @@ final class FileShelfStore: ObservableObject {
         self.entries = Self.loadEntries(defaults: defaults, key: key)
     }
 
+    // The type is @MainActor (main-actor-by-default), but deinit touches no isolated
+    // state. Keep it nonisolated so deallocation doesn't hop to the main executor —
+    // the back-deployed main-actor deinit shim (deployment target 14.0) crashes on
+    // that hop. See notchifyTests.
+    nonisolated deinit {}
+
     func addFile(at url: URL) {
         guard url.isFileURL else { return }
         let path = url.standardizedFileURL.path
