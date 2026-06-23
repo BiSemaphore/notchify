@@ -59,9 +59,22 @@ camera, and only when you open the Camera tab. Nothing leaves your Mac.
 ## Requirements
 
 - macOS 14 (Sonoma) or later
-- Xcode 16 or later to build
+- Xcode 16 or later to build from source
 
-## Build and run
+## Install
+
+### From a release
+
+Pre-built apps are published on the [Releases](https://github.com/BiSemaphore/notchify/releases)
+page. Download the `.zip`, unzip it, and drag `notchify.app` into `/Applications`.
+Then launch it and hover your notch.
+
+> Note: early releases are not yet signed with an Apple Developer ID. On first launch
+> macOS may say the app "cannot be checked for malicious software." Right-click the app
+> and choose **Open**, then **Open** again, to run it. Signed and notarized builds are
+> planned.
+
+### From source
 
 1. Open `notchify.xcodeproj` in Xcode 16.
 2. Select the `notchify` scheme, target **My Mac**.
@@ -77,6 +90,12 @@ xcodebuild -project notchify.xcodeproj -scheme notchify -destination 'platform=m
 notchify runs without the App Sandbox, because it shells out to system tools (like
 `lsof` for port peek) and reads the screen for the color picker. That means it is
 distributed directly, not through the Mac App Store.
+
+## Releases
+
+Versioned releases and their changelogs live on the
+[Releases](https://github.com/BiSemaphore/notchify/releases) page, and are summarized
+in [CHANGELOG.md](CHANGELOG.md). Versions follow `MAJOR.MINOR.PATCH`.
 
 ## Architecture
 
