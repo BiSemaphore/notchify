@@ -10,8 +10,10 @@ Built by [Binary Semaphore](https://binarysemaphore.com).
 
 **Idle.** Nothing. The notch looks like a normal notch.
 
-**Hover.** Move your cursor to the notch and a white panel drops down with four tabs:
-Shelf, Clipboard, Tools, and Camera. Move away and it tucks back up.
+**Hover.** Move your cursor to the notch and a panel drops down with tabs for Shelf,
+Clipboard, Format, Tools, and Camera. Move away and it tucks back up. The panel follows
+your system appearance — light or dark. You can also toggle it with a global hotkey
+(default ⌥⌘N), set in Settings.
 
 There is no dock icon and no menu bar icon (`LSUIElement = true`). You open Settings
 from the gear in the panel, or by right-clicking it.
@@ -26,9 +28,16 @@ restarts. Hover a file to remove it, or clear the whole shelf at once.
 
 ### Clipboard
 
-Your recent copies, newest first. Items are auto-sorted by type, so a filter row lets
-you jump to just **Links**, **Colors**, **Code**, or **Text**. Click any item to copy
-it back to the clipboard.
+Your recent copies, newest first. A search box narrows the list by text, and a filter
+row lets you jump to just **Links**, **Colors**, **Code**, or **Text**. Click any item
+to copy it back to the clipboard. In Settings you can set how many items to keep
+(50 / 100 / 500 / unlimited) and optionally have the history persist across restarts —
+that's off by default, stays on your Mac, and can be cleared at any time.
+
+### Format
+
+Paste text and transform it in place: pretty-print or minify **JSON**, **Base64**
+encode/decode, or **URL** encode/decode. Copy the result back with one click.
 
 ### Tools
 
@@ -48,8 +57,8 @@ it only asks for camera access the first time you open it.
 ### Settings
 
 Opened from the gear in the panel footer, a standard macOS window. Toggle each tab on
-or off, set launch at login, and tune the hover behavior (expand on hover, keep
-pinned, auto-collapse delay).
+or off, set launch at login, choose the global toggle hotkey, tune the hover behavior
+(expand on hover, keep pinned, auto-collapse delay), and set clipboard history options.
 
 ## Privacy
 
@@ -71,8 +80,8 @@ Then launch it and hover your notch.
 
 > Note: early releases are not yet signed with an Apple Developer ID. On first launch
 > macOS may say the app "cannot be checked for malicious software." Right-click the app
-> and choose **Open**, then **Open** again, to run it. Signed and notarized builds are
-> planned.
+> and choose **Open**, then **Open** again, to run it. Signing + notarization (in CI) and
+> in-app auto-update (via Sparkle) are planned once a Developer ID is in place.
 
 ### From source
 
@@ -114,11 +123,14 @@ notchify/
 | File | Responsibility |
 |------|---------------|
 | `App/NotchWindowManager.swift` | NSWindow lifecycle, cursor tracking, expand/collapse, panel geometry |
+| `App/HotKeyManager.swift` | Global toggle hotkey via Carbon `RegisterEventHotKey` (no Accessibility permission) |
 | `App/notchifyApp.swift` | App entry, accessory-app setup, Settings window |
-| `Views/NotchOverlayView.swift` | The panel: tab bar, Shelf, Clipboard, file drag-out, footer |
+| `Views/NotchOverlayView.swift` | The panel: tab bar, Shelf, Clipboard (search + filter), file drag-out, footer, theme colors |
+| `Views/FormatPane.swift` | Format pane and pure JSON / Base64 / URL transforms |
 | `Views/DevToolsView.swift` | Tools pane (color picker, generators, port peek) and Camera pane |
+| `Views/HotKeyRecorder.swift` | Carbon ⇄ Cocoa hotkey mapping and the Settings key recorder |
 | `Views/ContentView.swift` | Settings window |
-| `Monitors/ClipboardMonitor.swift` | NSPasteboard polling and de-duplicated history |
+| `Monitors/ClipboardMonitor.swift` | NSPasteboard polling, de-duplicated history, configurable limit, opt-in persistence |
 | `Models/ClipboardKind.swift` | Classifies a copied string as link / color / code / number / text |
 | `Models/FileShelfStore.swift` | File shelf state, persisted to UserDefaults |
 | `Models/NotchSettings.swift` | UserDefaults-backed `ObservableObject` singleton |

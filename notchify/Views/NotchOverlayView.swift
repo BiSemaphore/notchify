@@ -7,15 +7,36 @@ import UniformTypeIdentifiers
 extension Color {
     /// Binary Semaphore coral, used sparingly as the single accent.
     static let brandCoral = Color(red: 1.0, green: 0.45, blue: 0.38)
+
+    /// Panel background: white in light mode, near-black in dark. Follows the system.
+    static let surface = Color("PanelSurface")
+    /// Panel foreground (text, icons, hairlines): black in light mode, white in dark.
+    /// Used with `.opacity(_:)` throughout, mirroring the previous `Color.ink.opacity(_:)`.
+    static let ink = Color("PanelInk")
 }
 
 // MARK: - Pointer cursor on hover (for any tappable control)
 
 extension View {
     /// Shows the pointing-hand cursor while hovering, so controls read as clickable.
+    ///
+    /// Uses `onContinuousHover` (macOS 13+; the app targets 14), not `.onHover` or an
+    /// `NSCursor.push()/pop()` one-shot. AppKit re-sets the cursor to the arrow on
+    /// every mouse-moved event, so a cursor set only on enter is overridden within a
+    /// frame and effectively never shows. `onContinuousHover` fires on each move while
+    /// inside the view, so we re-assert the hand continuously; the guard skips
+    /// redundant work when it's already set. On exit we restore the arrow.
+    ///
+    /// Pattern from the widely-used community gist:
+    /// https://gist.github.com/Amzd/cb8ba40625aeb6a015101d357acaad88
     func pointerCursor() -> some View {
-        onHover { hovering in
-            if hovering { NSCursor.pointingHand.push() } else { NSCursor.pop() }
+        onContinuousHover { phase in
+            switch phase {
+            case .active:
+                if NSCursor.current != .pointingHand { NSCursor.pointingHand.set() }
+            case .ended:
+                NSCursor.arrow.set()
+            }
         }
     }
 }
@@ -31,18 +52,21 @@ struct NotchOverlayView: View {
     @State private var brandHover = false
     /// nil = "All"; otherwise filter the clipboard list to this kind.
     @State private var clipFilter: ClipKind? = nil
+    /// Free-text search over the clipboard history.
+    @State private var clipSearch = ""
 
     @StateObject private var clip     = ClipboardMonitor.shared
     @StateObject private var shelf    = FileShelfStore.shared
     @StateObject private var settings = NotchSettings.shared
 
     enum DevTab: String, CaseIterable, Identifiable {
-        case shelf, clipboard, tools, camera
+        case shelf, clipboard, format, tools, camera
         var id: String { rawValue }
         var title: String {
             switch self {
             case .shelf: return "Shelf"
             case .clipboard: return "Clipboard"
+            case .format: return "Format"
             case .tools: return "Tools"
             case .camera: return "Camera"
             }
@@ -51,6 +75,7 @@ struct NotchOverlayView: View {
             switch self {
             case .shelf: return "tray.full"
             case .clipboard: return "doc.on.clipboard"
+            case .format: return "curlybraces"
             case .tools: return "wrench.and.screwdriver"
             case .camera: return "camera"
             }
@@ -59,6 +84,7 @@ struct NotchOverlayView: View {
             switch self {
             case .shelf: return s.showFileShelf
             case .clipboard: return s.showClipboard
+            case .format: return s.showFormatter
             case .tools: return s.showTools
             case .camera: return s.showCameraMirror
             }
@@ -143,6 +169,7 @@ struct NotchOverlayView: View {
                     switch activeTab {
                     case .shelf:     shelfSection
                     case .clipboard: clipboardSection(paneHeight: paneH)
+                    case .format:    FormatPane()
                     case .tools:     DevToolsPane()
                     case .camera:    CameraPane()
                     }
@@ -160,7 +187,7 @@ struct NotchOverlayView: View {
         .overlay(
             // Highlight the whole card while a file is hovering over it.
             RoundedRectangle(cornerRadius: 20, style: .continuous)
-                .strokeBorder(.black.opacity(dropTargeted ? 0.35 : 0), lineWidth: 2)
+                .strokeBorder(Color.ink.opacity(dropTargeted ? 0.35 : 0), lineWidth: 2)
                 .padding(.horizontal, 8)
         )
         .padding(.horizontal, 8)
@@ -195,7 +222,7 @@ struct NotchOverlayView: View {
                         .opacity(brandHover ? 0.9 : 0.5)
                     Image(systemName: "arrow.up.forward")
                         .font(.system(size: 7, weight: .bold))
-                        .foregroundStyle(.black.opacity(0.5))
+                        .foregroundStyle(Color.ink.opacity(0.5))
                         .opacity(brandHover ? 1 : 0)
                 }
                 .contentShape(Rectangle())
@@ -211,7 +238,7 @@ struct NotchOverlayView: View {
                 Button { openSettingsWindow() } label: {
                     Image(systemName: "gearshape")
                         .font(.system(size: 12, weight: .medium))
-                        .foregroundStyle(.black.opacity(0.45))
+                        .foregroundStyle(Color.ink.opacity(0.45))
                         .frame(width: 28, height: 16)
                         .contentShape(Rectangle())
                 }
@@ -247,13 +274,13 @@ struct NotchOverlayView: View {
                         .font(.system(size: 11, weight: .semibold, design: .rounded))
                         .lineLimit(1)
                         .minimumScaleFactor(0.85)
-                        .foregroundStyle(activeTab == item ? .black.opacity(0.9) : .black.opacity(0.45))
+                        .foregroundStyle(activeTab == item ? Color.ink.opacity(0.9) : Color.ink.opacity(0.45))
                         .padding(.horizontal, 8)
                         .padding(.vertical, 6)
                         .frame(maxWidth: .infinity)
                         .background(
                             RoundedRectangle(cornerRadius: 8, style: .continuous)
-                                .fill(activeTab == item ? .black.opacity(0.1) : .black.opacity(0.04))
+                                .fill(activeTab == item ? Color.ink.opacity(0.1) : Color.ink.opacity(0.04))
                         )
                         .contentShape(Rectangle())
                 }
@@ -268,20 +295,20 @@ struct NotchOverlayView: View {
             HStack(spacing: 6) {
                 Image(systemName: "tray.full")
                     .font(.system(size: 9, weight: .semibold))
-                    .foregroundStyle(.black.opacity(0.4))
+                    .foregroundStyle(Color.ink.opacity(0.4))
                 Text("SHELF")
                     .font(.system(size: 9, weight: .semibold, design: .rounded))
                     .kerning(0.5)
-                    .foregroundStyle(.black.opacity(0.4))
+                    .foregroundStyle(Color.ink.opacity(0.4))
                 Spacer(minLength: 0)
                 if !shelf.entries.isEmpty {
                     Text("\(shelf.entries.count)")
                         .font(.system(size: 9, weight: .semibold, design: .rounded))
-                        .foregroundStyle(.black.opacity(0.3))
+                        .foregroundStyle(Color.ink.opacity(0.3))
                     Button { shelf.clearAll() } label: {
                         Text("Clear")
                             .font(.system(size: 9, weight: .semibold, design: .rounded))
-                            .foregroundStyle(.black.opacity(0.55))
+                            .foregroundStyle(Color.ink.opacity(0.55))
                     }
                     .buttonStyle(.plain)
                     .pointerCursor()
@@ -305,11 +332,11 @@ struct NotchOverlayView: View {
 
             // Drop zone — fixed height so the footer pins cleanly to the card bottom.
             RoundedRectangle(cornerRadius: 12, style: .continuous)
-                .fill(.black.opacity(dropTargeted ? 0.06 : 0))
+                .fill(Color.ink.opacity(dropTargeted ? 0.06 : 0))
                 .overlay(
                     RoundedRectangle(cornerRadius: 12, style: .continuous)
                         .strokeBorder(style: StrokeStyle(lineWidth: 1.5, dash: [5, 4]))
-                        .foregroundStyle(dropTargeted ? .black.opacity(0.45) : .black.opacity(0.16))
+                        .foregroundStyle(dropTargeted ? Color.ink.opacity(0.45) : Color.ink.opacity(0.16))
                 )
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .overlay(
@@ -320,7 +347,7 @@ struct NotchOverlayView: View {
                                           : (shelf.entries.isEmpty ? "Drag files onto the notch" : "Drop more here"))
                             .font(.system(size: 11, weight: .medium, design: .rounded))
                     }
-                    .foregroundStyle(dropTargeted ? .black.opacity(0.65) : .black.opacity(0.38))
+                    .foregroundStyle(dropTargeted ? Color.ink.opacity(0.65) : Color.ink.opacity(0.38))
                 )
                 .scaleEffect(dropTargeted ? 1.01 : 1)
         }
@@ -339,13 +366,13 @@ struct NotchOverlayView: View {
                 .font(.system(size: 9, weight: .medium, design: .rounded))
                 .lineLimit(1)
                 .truncationMode(.middle)
-                .foregroundStyle(.black.opacity(0.7))
+                .foregroundStyle(Color.ink.opacity(0.7))
                 .frame(width: 64)
         }
         .padding(8)
         .background(
             RoundedRectangle(cornerRadius: 10, style: .continuous)
-                .fill(.black.opacity(0.05))
+                .fill(Color.ink.opacity(0.05))
         )
         .overlay(
             ShelfItemDragView(
@@ -362,38 +389,41 @@ struct NotchOverlayView: View {
             HStack(spacing: 6) {
                 Image(systemName: "doc.on.clipboard")
                     .font(.system(size: 9, weight: .semibold))
-                    .foregroundStyle(.black.opacity(0.4))
+                    .foregroundStyle(Color.ink.opacity(0.4))
                 Text("CLIPBOARD")
                     .font(.system(size: 9, weight: .semibold, design: .rounded))
                     .kerning(0.5)
-                    .foregroundStyle(.black.opacity(0.4))
+                    .foregroundStyle(Color.ink.opacity(0.4))
                 Spacer(minLength: 0)
                 if !clip.history.isEmpty {
                     Text("\(clip.history.count)")
                         .font(.system(size: 9, weight: .semibold, design: .rounded))
-                        .foregroundStyle(.black.opacity(0.3))
+                        .foregroundStyle(Color.ink.opacity(0.3))
                 }
             }
 
             if clip.history.isEmpty {
                 Text("Nothing copied yet")
                     .font(.system(size: 11, weight: .medium, design: .rounded))
-                    .foregroundStyle(.black.opacity(0.4))
+                    .foregroundStyle(Color.ink.opacity(0.4))
                     .padding(.vertical, 6)
                 Spacer(minLength: 0)
             } else {
+                clipSearchField
                 filterTagRow
 
                 let items = filteredHistory
                 if items.isEmpty {
-                    Text("No \(clipFilter?.rawValue.lowercased() ?? "items")")
+                    Text(clipSearch.isEmpty
+                         ? "No \(clipFilter?.rawValue.lowercased() ?? "items")"
+                         : "No matches")
                         .font(.system(size: 11, weight: .medium, design: .rounded))
-                        .foregroundStyle(.black.opacity(0.4))
+                        .foregroundStyle(Color.ink.opacity(0.4))
                         .padding(.vertical, 6)
                     Spacer(minLength: 0)
                 } else {
-                    // Explicit height (pane minus the header + tag row) so the list
-                    // fills the available space and scrolls, instead of collapsing.
+                    // Explicit height (pane minus the header + search + tag row) so the
+                    // list fills the available space and scrolls, instead of collapsing.
                     ScrollView(.vertical, showsIndicators: true) {
                         VStack(spacing: 6) {
                             ForEach(items, id: \.0) { index, item in
@@ -401,7 +431,7 @@ struct NotchOverlayView: View {
                             }
                         }
                     }
-                    .frame(height: max(paneHeight - 58, 60))
+                    .frame(height: max(paneHeight - 92, 60))
                 }
             }
         }
@@ -415,10 +445,40 @@ struct NotchOverlayView: View {
     }
 
     private var filteredHistory: [(Int, String)] {
-        clip.history.enumerated().compactMap { idx, item in
-            guard let filter = clipFilter else { return (idx, item) }
-            return ClipKind.of(item) == filter ? (idx, item) : nil
+        let query = clipSearch.trimmingCharacters(in: .whitespaces)
+        return clip.history.enumerated().compactMap { idx, item in
+            if !query.isEmpty, !item.localizedCaseInsensitiveContains(query) { return nil }
+            if let filter = clipFilter, ClipKind.of(item) != filter { return nil }
+            return (idx, item)
         }
+    }
+
+    private var clipSearchField: some View {
+        HStack(spacing: 6) {
+            Image(systemName: "magnifyingglass")
+                .font(.system(size: 10, weight: .semibold))
+                .foregroundStyle(Color.ink.opacity(0.3))
+            TextField("Search", text: $clipSearch)
+                .textFieldStyle(.plain)
+                .font(.system(size: 11, weight: .medium, design: .rounded))
+                .foregroundStyle(Color.ink.opacity(0.8))
+            if !clipSearch.isEmpty {
+                Button { clipSearch = "" } label: {
+                    Image(systemName: "xmark.circle.fill")
+                        .font(.system(size: 11))
+                        .foregroundStyle(Color.ink.opacity(0.3))
+                }
+                .buttonStyle(.plain)
+                .pointerCursor()
+                .help("Clear search")
+            }
+        }
+        .padding(.horizontal, 9)
+        .padding(.vertical, 6)
+        .background(
+            RoundedRectangle(cornerRadius: 8, style: .continuous)
+                .fill(Color.ink.opacity(0.05))
+        )
     }
 
     private var filterTagRow: some View {
@@ -438,10 +498,10 @@ struct NotchOverlayView: View {
         return Button { clipFilter = kind } label: {
             Text(title)
                 .font(.system(size: 10, weight: .semibold, design: .rounded))
-                .foregroundStyle(selected ? .black.opacity(0.9) : .black.opacity(0.5))
+                .foregroundStyle(selected ? Color.ink.opacity(0.9) : Color.ink.opacity(0.5))
                 .padding(.horizontal, 9)
                 .padding(.vertical, 4)
-                .background(Capsule().fill(.black.opacity(selected ? 0.12 : 0.05)))
+                .background(Capsule().fill(Color.ink.opacity(selected ? 0.12 : 0.05)))
         }
         .buttonStyle(.plain)
         .pointerCursor()
@@ -460,18 +520,18 @@ struct NotchOverlayView: View {
                 Text(item.trimmingCharacters(in: .whitespacesAndNewlines))
                     .font(.system(size: 11, weight: .medium, design: .rounded))
                     .lineLimit(1)
-                    .foregroundStyle(.black.opacity(0.78))
+                    .foregroundStyle(Color.ink.opacity(0.78))
                 Spacer(minLength: 4)
                 Image(systemName: copiedIndex == index ? "checkmark" : "doc.on.doc")
                     .font(.system(size: 9, weight: .semibold))
-                    .foregroundStyle(copiedIndex == index ? .black.opacity(0.75) : .black.opacity(0.28))
+                    .foregroundStyle(copiedIndex == index ? Color.ink.opacity(0.75) : Color.ink.opacity(0.28))
             }
             .padding(.horizontal, 10)
             .padding(.vertical, 7)
             .frame(maxWidth: .infinity, alignment: .leading)
             .background(
                 RoundedRectangle(cornerRadius: 8, style: .continuous)
-                    .fill(.black.opacity(0.05))
+                    .fill(Color.ink.opacity(0.05))
             )
             .contentShape(Rectangle())
         }
@@ -483,10 +543,10 @@ struct NotchOverlayView: View {
 
     private var cardBackground: some View {
         RoundedRectangle(cornerRadius: 20, style: .continuous)
-            .fill(.white)
+            .fill(Color.surface)
             .overlay(
                 RoundedRectangle(cornerRadius: 20, style: .continuous)
-                    .strokeBorder(.black.opacity(0.08), lineWidth: 0.5)
+                    .strokeBorder(Color.ink.opacity(0.08), lineWidth: 0.5)
             )
     }
 
@@ -649,4 +709,5 @@ extension Notification.Name {
     static let notchCollapse      = Notification.Name("NotchCollapseNotification")
     static let notchRequestExpand = Notification.Name("NotchRequestExpandNotification")
     static let notchOpenSettings  = Notification.Name("NotchOpenSettingsNotification")
+    static let notchToggle        = Notification.Name("NotchToggleNotification")
 }

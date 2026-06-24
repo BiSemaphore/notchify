@@ -6,6 +6,8 @@
 //
 
 import XCTest
+import AppKit
+import Carbon.HIToolbox
 @testable import notchify
 
 // The app target builds with `SWIFT_DEFAULT_ACTOR_ISOLATION = MainActor`, so the
@@ -64,5 +66,56 @@ final class notchifyTests: XCTestCase {
 
         defaults.removePersistentDomain(forName: suiteName)
         try? FileManager.default.removeItem(at: tempDir)
+    }
+
+    // MARK: - Format transforms
+
+    func testPrettyJSONExpandsAndSortsKeys() throws {
+        let out = try TextFormat.prettyJSON("{\"b\":1,\"a\":2}")
+        XCTAssertTrue(out.contains("\n"), "Pretty output should be multi-line")
+        let a = try XCTUnwrap(out.range(of: "\"a\""))
+        let b = try XCTUnwrap(out.range(of: "\"b\""))
+        XCTAssertTrue(a.lowerBound < b.lowerBound, "Keys should be sorted")
+    }
+
+    func testMinifyJSONRemovesWhitespace() throws {
+        let out = try TextFormat.minifyJSON("{\n  \"a\" : 1\n}")
+        XCTAssertEqual(out, "{\"a\":1}")
+    }
+
+    func testPrettyJSONThrowsReadableErrorOnInvalidInput() {
+        XCTAssertThrowsError(try TextFormat.prettyJSON("{not json")) { error in
+            XCTAssertEqual((error as? TextFormat.FormatError)?.message, "Invalid JSON")
+        }
+    }
+
+    func testBase64RoundTrips() throws {
+        let encoded = TextFormat.base64Encode("hello world")
+        XCTAssertEqual(encoded, "aGVsbG8gd29ybGQ=")
+        XCTAssertEqual(try TextFormat.base64Decode(encoded), "hello world")
+    }
+
+    func testBase64DecodeRejectsGarbage() {
+        XCTAssertThrowsError(try TextFormat.base64Decode("!!!! not base64"))
+    }
+
+    func testURLEncodesQuerySubDelimiters() throws {
+        // Component encoding: & = + / and space must be percent-encoded, not left
+        // literal (the `.urlQueryAllowed` bug). Mirrors JS encodeURIComponent.
+        let encoded = TextFormat.urlEncode("a b&c=d")
+        XCTAssertEqual(encoded, "a%20b%26c%3Dd")
+        XCTAssertEqual(try TextFormat.urlDecode(encoded), "a b&c=d")
+    }
+
+    // MARK: - Hotkey mapping
+
+    func testCarbonModifiersFromCocoaFlags() {
+        let mask = HotKey.carbonModifiers(from: [.command, .option])
+        XCTAssertEqual(mask, cmdKey | optionKey)
+    }
+
+    func testHotKeyDisplayStringMatchesDefault() {
+        XCTAssertEqual(HotKey.displayString(keyCode: kVK_ANSI_N,
+                                            modifiers: optionKey | cmdKey), "⌥⌘N")
     }
 }

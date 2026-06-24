@@ -3,6 +3,31 @@
 All notable changes to notchify are documented here. Versions follow
 `MAJOR.MINOR.PATCH`.
 
+## [0.2.0] - 2026-06-25
+
+### Added
+
+- **Clipboard search.** A search box filters the history by substring, alongside the
+  existing type tags.
+- **Clipboard history options.** Configurable size limit (50 / 100 / 500 / Unlimited)
+  and an opt-in "Remember history across restarts" toggle. Persistence is off by
+  default and stays on your Mac; a "Clear history" button wipes it. (Previously the
+  history was a fixed 10 items, in memory only.)
+- **Format tab.** Paste text and transform it in place: pretty-print or minify JSON,
+  Base64 encode/decode, and URL encode/decode (component encoding, like
+  `encodeURIComponent`). Copy the result back with one click.
+- **Global shortcut.** A system-wide hotkey (default ⌥⌘N) toggles the panel open or
+  closed, with an enable switch and a recorder in Settings. Uses Carbon's hotkey
+  registration, so it needs no Accessibility permission.
+- **Dark mode.** The panel follows the system appearance, switching its surface and text
+  between light and dark automatically, with a reversed (light) Binary Semaphore wordmark
+  for dark backgrounds.
+
+### Fixed
+
+- The pointing-hand cursor now reliably appears over every clickable control in the
+  panel (it was set once on hover and immediately reset by AppKit, so it rarely showed).
+
 ## [0.1.0] - 2026-06-23
 
 First public release. A developer toolbox that drops down from the camera notch on hover.
@@ -30,4 +55,5 @@ First public release. A developer toolbox that drops down from the camera notch 
 - This release is build-from-source or an unsigned app. Signed and notarized builds
   are planned.
 
+[0.2.0]: https://github.com/BiSemaphore/notchify/releases/tag/v0.2.0
 [0.1.0]: https://github.com/BiSemaphore/notchify/releases/tag/v0.1.0

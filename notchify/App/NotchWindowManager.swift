@@ -37,6 +37,7 @@ final class NotchWindowManager: NSObject {
 
         syncScreenMetrics()
         observeSettings()
+        applyAppearance()
         positionWindow(animated: false)
         win.alphaValue = 1
         win.orderFrontRegardless()
@@ -55,12 +56,41 @@ final class NotchWindowManager: NSObject {
             name: .notchRequestExpand,
             object: nil
         )
+        // The global hotkey toggles the panel open/closed.
+        NotificationCenter.default.addObserver(
+            self,
+            selector: #selector(handleToggle),
+            name: .notchToggle,
+            object: nil
+        )
+        // Follow system light/dark. A borderless status-bar window does not reliably
+        // inherit the system appearance at launch, so set it explicitly and keep it in
+        // sync when the user switches themes.
+        DistributedNotificationCenter.default().addObserver(
+            self,
+            selector: #selector(systemAppearanceChanged),
+            name: NSNotification.Name("AppleInterfaceThemeChangedNotification"),
+            object: nil
+        )
+    }
+
+    /// Pin the overlay window to the current system appearance so its asset colors
+    /// (PanelSurface / PanelInk) resolve light or dark to match the rest of macOS.
+    private func applyAppearance() {
+        let style = UserDefaults.standard.string(forKey: "AppleInterfaceStyle")
+        let isDark = style?.caseInsensitiveCompare("dark") == .orderedSame
+        window?.appearance = NSAppearance(named: isDark ? .darkAqua : .aqua)
+    }
+
+    @objc private func systemAppearanceChanged() {
+        DispatchQueue.main.async { [weak self] in self?.applyAppearance() }
     }
 
     func tearDown() {
         stopEventMonitoring()
         collapseWorkItem?.cancel()
         NotificationCenter.default.removeObserver(self)
+        DistributedNotificationCenter.default().removeObserver(self)
         settingsObserver?.cancel()
         settingsObserver = nil
         window?.orderOut(nil)
@@ -209,6 +239,14 @@ final class NotchWindowManager: NSObject {
 
     @objc private func handleRequestExpand() {
         expand(animated: true)
+    }
+
+    @objc private func handleToggle() {
+        if isExpanded {
+            collapse(animated: true)
+        } else {
+            expand(animated: true)
+        }
     }
 
     private func expand(animated: Bool) {
