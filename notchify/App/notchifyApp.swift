@@ -21,6 +21,7 @@ final class NotchAppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate 
         NSApp.setActivationPolicy(.accessory) // Hide from Dock and Cmd-Tab
         windowManager = NotchWindowManager()
         windowManager?.showOverlay()
+        _ = HotKeyManager.shared   // register the global toggle hotkey
         NotificationCenter.default.addObserver(
             self, selector: #selector(openSettings),
             name: .notchOpenSettings, object: nil

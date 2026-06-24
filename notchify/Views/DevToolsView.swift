@@ -3,7 +3,7 @@ import AppKit
 
 // MARK: - Tool button (icon with hover highlight + pointer cursor)
 
-private struct ToolButton: View {
+struct ToolButton: View {
     let icon: String
     let help: String
     var fill: Bool = false   // expand to share the row width evenly
@@ -14,18 +14,19 @@ private struct ToolButton: View {
         Button(action: action) {
             Image(systemName: icon)
                 .font(.system(size: 13, weight: .medium))
-                .foregroundStyle(.black.opacity(hovering ? 0.95 : 0.65))
+                .foregroundStyle(Color.ink.opacity(hovering ? 0.95 : 0.65))
                 .frame(maxWidth: fill ? .infinity : nil)
                 .frame(width: fill ? nil : 34, height: 32)
                 .background(
                     RoundedRectangle(cornerRadius: 7, style: .continuous)
-                        .fill(.black.opacity(hovering ? 0.1 : 0))
+                        .fill(Color.ink.opacity(hovering ? 0.1 : 0))
                 )
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .help(help)
-        .onHover { hovering = $0; if $0 { NSCursor.pointingHand.push() } else { NSCursor.pop() } }
+        .onHover { hovering = $0 }
+        .pointerCursor()
         .animation(.easeOut(duration: 0.12), value: hovering)
     }
 }
@@ -62,7 +63,7 @@ struct DevToolsPane: View {
             .frame(maxWidth: .infinity)
             .background(
                 RoundedRectangle(cornerRadius: 11, style: .continuous)
-                    .fill(.black.opacity(0.04))
+                    .fill(Color.ink.opacity(0.04))
             )
 
             // Last picked color, ready to copy.
@@ -93,21 +94,21 @@ struct DevToolsPane: View {
         Text(text)
             .font(.system(size: 9, weight: .semibold, design: .rounded))
             .kerning(0.5)
-            .foregroundStyle(.black.opacity(0.35))
+            .foregroundStyle(Color.ink.opacity(0.35))
     }
 
     @ViewBuilder
     private var colorResult: some View {
         HStack(spacing: 8) {
             RoundedRectangle(cornerRadius: 6, style: .continuous)
-                .fill(pickedColor.map { Color(nsColor: $0) } ?? Color.black.opacity(0.05))
+                .fill(pickedColor.map { Color(nsColor: $0) } ?? Color.ink.opacity(0.05))
                 .frame(width: 26, height: 26)
-                .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(.black.opacity(0.1)))
+                .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(Color.ink.opacity(0.1)))
             if let color = pickedColor {
                 Button { copy(hexString(from: color), "Hex") } label: {
                     Text(hexString(from: color))
                         .font(.system(size: 13, weight: .semibold, design: .monospaced))
-                        .foregroundStyle(.black.opacity(0.82))
+                        .foregroundStyle(Color.ink.opacity(0.82))
                 }
                 .buttonStyle(.plain)
                 .pointerCursor()
@@ -115,7 +116,7 @@ struct DevToolsPane: View {
             } else {
                 Text("No color picked")
                     .font(.system(size: 11, weight: .medium, design: .rounded))
-                    .foregroundStyle(.black.opacity(0.35))
+                    .foregroundStyle(Color.ink.opacity(0.35))
             }
             Spacer(minLength: 0)
         }
@@ -129,11 +130,11 @@ struct DevToolsPane: View {
                 HStack(spacing: 5) {
                     Text("127.0.0.1:")
                         .font(.system(size: 12, weight: .medium, design: .monospaced))
-                        .foregroundStyle(.black.opacity(0.35))
+                        .foregroundStyle(Color.ink.opacity(0.35))
                     TextField("3000", text: $portText)
                         .textFieldStyle(.plain)
                         .font(.system(size: 12, weight: .semibold, design: .monospaced))
-                        .foregroundStyle(.black.opacity(0.85))
+                        .foregroundStyle(Color.ink.opacity(0.85))
                         .onSubmit(checkPort)
                 }
                 .padding(.horizontal, 11)
@@ -141,10 +142,10 @@ struct DevToolsPane: View {
                 .frame(maxWidth: .infinity)
                 .background(
                     RoundedRectangle(cornerRadius: 9, style: .continuous)
-                        .fill(.white)
+                        .fill(Color.surface)
                         .overlay(
                             RoundedRectangle(cornerRadius: 9, style: .continuous)
-                                .strokeBorder(.black.opacity(0.18), lineWidth: 1)
+                                .strokeBorder(Color.ink.opacity(0.18), lineWidth: 1)
                         )
                 )
 
@@ -156,7 +157,7 @@ struct DevToolsPane: View {
                 if portResults.isEmpty {
                     Text("Nothing listening on port \(portText)")
                         .font(.system(size: 11, weight: .medium, design: .rounded))
-                        .foregroundStyle(.black.opacity(0.4))
+                        .foregroundStyle(Color.ink.opacity(0.4))
                         .padding(.top, 2)
                 } else {
                     ForEach(portResults) { proc in
@@ -166,17 +167,17 @@ struct DevToolsPane: View {
                                 .foregroundStyle(.green.opacity(0.7))
                             Text(proc.command)
                                 .font(.system(size: 12, weight: .semibold, design: .rounded))
-                                .foregroundStyle(.black.opacity(0.82))
+                                .foregroundStyle(Color.ink.opacity(0.82))
                             Text("\(proc.pid)")
                                 .font(.system(size: 11, weight: .medium, design: .monospaced))
-                                .foregroundStyle(.black.opacity(0.4))
+                                .foregroundStyle(Color.ink.opacity(0.4))
                             Spacer(minLength: 0)
                             Button {
                                 PortPeek.kill(proc.pid) { checkPort() }
                             } label: {
                                 Image(systemName: "xmark")
                                     .font(.system(size: 11, weight: .bold))
-                                    .foregroundStyle(.black.opacity(0.55))
+                                    .foregroundStyle(Color.ink.opacity(0.55))
                             }
                             .buttonStyle(.plain)
                             .pointerCursor()
@@ -184,7 +185,7 @@ struct DevToolsPane: View {
                         }
                         .padding(.horizontal, 11)
                         .padding(.vertical, 7)
-                        .background(RoundedRectangle(cornerRadius: 9, style: .continuous).fill(.black.opacity(0.04)))
+                        .background(RoundedRectangle(cornerRadius: 9, style: .continuous).fill(Color.ink.opacity(0.04)))
                     }
                 }
             }
@@ -231,7 +232,7 @@ struct CameraPane: View {
         VStack(spacing: 10) {
             ZStack {
                 RoundedRectangle(cornerRadius: 12, style: .continuous)
-                    .fill(.black.opacity(0.06))
+                    .fill(Color.ink.opacity(0.06))
                 if camera.permission == .granted, camera.isPreviewRunning {
                     CameraPreviewView(session: camera.session)
                         .scaleEffect(x: -1, y: 1)   // mirror, like a front camera
@@ -250,9 +251,10 @@ struct CameraPane: View {
                 } label: {
                     Text("Open Privacy Settings")
                         .font(.system(size: 11, weight: .semibold, design: .rounded))
-                        .foregroundStyle(.black.opacity(0.8))
+                        .foregroundStyle(Color.ink.opacity(0.8))
                 }
                 .buttonStyle(.plain)
+                .pointerCursor()
             }
         }
         .onAppear { camera.requestAccessAndStart() }
@@ -264,10 +266,10 @@ struct CameraPane: View {
         VStack(spacing: 8) {
             Image(systemName: camera.permission == .denied ? "video.slash" : "camera")
                 .font(.system(size: 22, weight: .light))
-                .foregroundStyle(.black.opacity(0.3))
+                .foregroundStyle(Color.ink.opacity(0.3))
             Text(camera.permission == .denied ? "Camera access denied" : "Starting camera…")
                 .font(.system(size: 11, weight: .medium, design: .rounded))
-                .foregroundStyle(.black.opacity(0.4))
+                .foregroundStyle(Color.ink.opacity(0.4))
         }
     }
 }

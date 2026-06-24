@@ -75,6 +75,18 @@ private struct GeneralTab: View {
                 }
                 Slider(value: $settings.collapseDelay, in: 0...3, step: 0.05)
             }
+
+            Section("Global Shortcut") {
+                Toggle("Toggle panel with a hotkey", isOn: $settings.hotkeyEnabled)
+                if settings.hotkeyEnabled {
+                    HStack {
+                        Text("Shortcut")
+                        Spacer()
+                        HotKeyRecorderField(settings: settings)
+                            .frame(width: 120, height: 24)
+                    }
+                }
+            }
         }
         .formStyle(.grouped)
         .padding()
@@ -91,12 +103,24 @@ private struct ToolboxTab: View {
             Section("Panes") {
                 Toggle("File Shelf", isOn: $settings.showFileShelf)
                 Toggle("Clipboard", isOn: $settings.showClipboard)
+                Toggle("Format — JSON, Base64, URL", isOn: $settings.showFormatter)
                 Toggle("Dev Tools — color picker, generators, port peek", isOn: $settings.showTools)
                 Toggle("Camera", isOn: $settings.showCameraMirror)
             }
 
+            Section("Clipboard") {
+                Picker("History limit", selection: $settings.clipboardLimit) {
+                    Text("50").tag(50)
+                    Text("100").tag(100)
+                    Text("500").tag(500)
+                    Text("Unlimited").tag(0)
+                }
+                Toggle("Remember history across restarts", isOn: $settings.persistClipboard)
+                Button("Clear history") { ClipboardMonitor.shared.clearAll() }
+            }
+
             Section {
-                Text("Each enabled pane shows as a tab when you hover the notch. Camera asks for permission the first time you open it.")
+                Text("Each enabled pane shows as a tab when you hover the notch. Camera asks for permission the first time you open it. Clipboard history stays on this Mac.")
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }

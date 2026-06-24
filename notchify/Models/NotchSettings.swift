@@ -33,6 +33,36 @@ final class NotchSettings: ObservableObject {
     @Published var showCameraMirror: Bool {
         didSet { defaults.set(showCameraMirror, forKey: Keys.showCameraMirror) }
     }
+    @Published var showFormatter: Bool {
+        didSet { defaults.set(showFormatter, forKey: Keys.showFormatter) }
+    }
+
+    // MARK: Clipboard
+
+    /// Maximum number of items kept in clipboard history. 0 means unlimited.
+    @Published var clipboardLimit: Int {
+        didSet { defaults.set(clipboardLimit, forKey: Keys.clipboardLimit) }
+    }
+    /// When on, clipboard history is written to disk and restored on launch.
+    /// Off by default so copied secrets never silently land on disk.
+    @Published var persistClipboard: Bool {
+        didSet { defaults.set(persistClipboard, forKey: Keys.persistClipboard) }
+    }
+
+    // MARK: Hotkey
+
+    /// Master switch for the global show/hide hotkey.
+    @Published var hotkeyEnabled: Bool {
+        didSet { defaults.set(hotkeyEnabled, forKey: Keys.hotkeyEnabled) }
+    }
+    /// Virtual key code for the toggle hotkey (Carbon `kVK_*`). Default 45 = "N".
+    @Published var hotkeyKeyCode: Int {
+        didSet { defaults.set(hotkeyKeyCode, forKey: Keys.hotkeyKeyCode) }
+    }
+    /// Carbon modifier mask (`cmdKey | optionKey | …`). Default ⌥⌘.
+    @Published var hotkeyModifiers: Int {
+        didSet { defaults.set(hotkeyModifiers, forKey: Keys.hotkeyModifiers) }
+    }
 
     // MARK: Runtime geometry (not persisted)
 
@@ -54,6 +84,13 @@ final class NotchSettings: ObservableObject {
         showClipboard = defaults.object(forKey: Keys.showClipboard) as? Bool ?? true
         showTools = defaults.object(forKey: Keys.showTools) as? Bool ?? true
         showCameraMirror = defaults.object(forKey: Keys.showCameraMirror) as? Bool ?? false
+        showFormatter = defaults.object(forKey: Keys.showFormatter) as? Bool ?? true
+        clipboardLimit = defaults.object(forKey: Keys.clipboardLimit) as? Int ?? 100
+        persistClipboard = defaults.object(forKey: Keys.persistClipboard) as? Bool ?? false
+        hotkeyEnabled = defaults.object(forKey: Keys.hotkeyEnabled) as? Bool ?? true
+        // Default toggle hotkey: ⌥⌘N (optionKey | cmdKey, key code 45 = "N").
+        hotkeyKeyCode = defaults.object(forKey: Keys.hotkeyKeyCode) as? Int ?? 45
+        hotkeyModifiers = defaults.object(forKey: Keys.hotkeyModifiers) as? Int ?? (2048 | 256)
     }
 }
 
@@ -65,4 +102,10 @@ private enum Keys {
     static let showClipboard = "showClipboard"
     static let showTools = "showTools"
     static let showCameraMirror = "showCameraMirror"
+    static let showFormatter = "showFormatter"
+    static let clipboardLimit = "clipboardLimit"
+    static let persistClipboard = "persistClipboard"
+    static let hotkeyEnabled = "hotkeyEnabled"
+    static let hotkeyKeyCode = "hotkeyKeyCode"
+    static let hotkeyModifiers = "hotkeyModifiers"
 }
