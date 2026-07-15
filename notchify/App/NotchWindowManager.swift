@@ -13,7 +13,13 @@ final class NotchWindowManager: NSObject {
     private var globalClickMonitor: Any?
     private var isExpanded = false
     private var proximityWork: DispatchWorkItem?
+    private var hoverIntentWork: DispatchWorkItem?
     private var collapseWorkItem: DispatchWorkItem?
+
+    /// How long the cursor must dwell on the notch before the panel opens. Short
+    /// enough to feel instant for a deliberate hover, long enough that merely sweeping
+    /// the cursor across the top-center doesn't pop the panel open over the tabs.
+    private let hoverIntentDelay: TimeInterval = 0.16
     private var currentScreenID: String?
     private var settingsObserver: AnyCancellable?
 
@@ -194,6 +200,8 @@ final class NotchWindowManager: NSObject {
     }
 
     private func stopEventMonitoring() {
+        proximityWork?.cancel()
+        cancelExpandIntent()
         if let m = mouseMonitor {
             NSEvent.removeMonitor(m)
             mouseMonitor = nil
@@ -222,20 +230,22 @@ final class NotchWindowManager: NSObject {
                 return
             }
 
-            let expandZone: NSRect
             if isExpanded {
                 // Generous keep-alive once the card is open so it doesn't flicker shut.
-                expandZone = win.frame.insetBy(dx: -14, dy: -14)
+                if win.frame.insetBy(dx: -14, dy: -14).contains(mouse) {
+                    expand(animated: true)  // no-op while open; just refreshes keep-alive
+                } else {
+                    scheduleCollapseIfNeeded()
+                }
             } else {
-                // Tight rect around just the notch, so the card only opens when the
-                // cursor is genuinely near the notch, not the whole pill width.
-                expandZone = NotchMetrics.triggerRect(for: screen)
-            }
-
-            if expandZone.contains(mouse) {
-                expand(animated: true)
-            } else {
-                scheduleCollapseIfNeeded()
+                // Collapsed: require a brief dwell on the notch before opening, so
+                // sweeping the cursor across the top-center doesn't pop the panel open.
+                if NotchMetrics.triggerRect(for: screen).contains(mouse) {
+                    scheduleExpandIntent()
+                } else {
+                    cancelExpandIntent()
+                    scheduleCollapseIfNeeded()
+                }
             }
         } else if isExpanded, !win.frame.insetBy(dx: -8, dy: -8).contains(mouse) {
             scheduleCollapseIfNeeded()
@@ -268,8 +278,30 @@ final class NotchWindowManager: NSObject {
         }
     }
 
+    /// Arm a one-shot timer that opens the panel only if the cursor is still on the
+    /// notch when it fires. Re-arming is a no-op while a timer is already pending, so
+    /// continuous hover doesn't keep resetting the dwell.
+    private func scheduleExpandIntent() {
+        guard !isExpanded, hoverIntentWork == nil else { return }
+        let work = DispatchWorkItem { [weak self] in
+            guard let self else { return }
+            self.hoverIntentWork = nil
+            guard !self.isExpanded, let screen = self.overlayScreen(),
+                  NotchMetrics.triggerRect(for: screen).contains(NSEvent.mouseLocation) else { return }
+            self.expand(animated: true)
+        }
+        hoverIntentWork = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + hoverIntentDelay, execute: work)
+    }
+
+    private func cancelExpandIntent() {
+        hoverIntentWork?.cancel()
+        hoverIntentWork = nil
+    }
+
     private func expand(animated: Bool) {
         collapseWorkItem?.cancel()
+        cancelExpandIntent()
         guard !isExpanded else { return }
         isExpanded = true
         NotificationCenter.default.post(name: .notchExpand, object: nil)
@@ -403,9 +435,11 @@ enum NotchMetrics {
     /// Tight rect hugging just the notch. The card only opens while the cursor is
     /// inside this, so hovering near (but not at) the notch does nothing.
     static func triggerRect(for screen: NSScreen) -> NSRect {
+        // Hug the notch footprint itself — no padding — so only a hover genuinely on
+        // the notch arms the open. The dwell timer guards against quick sweeps.
         let notchW = notchWidth(for: screen)
-        let width = (notchW > 0 ? notchW : 180) + 20
-        let height = max(notchHeight(for: screen), 22) + 14
+        let width = notchW > 0 ? notchW : 180
+        let height = max(notchHeight(for: screen), 22)
         let x = centerX(for: screen) - width / 2
         let y = screen.frame.maxY - height
         return NSRect(x: x, y: y, width: width, height: height)
