@@ -119,13 +119,13 @@ final class NotchWindowManager: NSObject {
 
     private func positionWindow(animated: Bool) {
         guard let screen = overlayScreen(), let win = window else { return }
-        // While collapsed, let clicks pass through to the app underneath so the strip
-        // below the notch stays clickable — but keep the notch band itself live so a
-        // right-click there still opens the menu. While expanded the card is fully
-        // interactive.
+        // While collapsed, let clicks pass through to the app underneath everywhere
+        // except the notch footprint itself — so the menu bar beside the notch and the
+        // strip below it (the browser tabs) stay clickable, while a right-click / click
+        // on the notch still works. While expanded the card is fully interactive.
         if let content = win.contentView as? PassthroughContentView {
             content.passesThroughClicks = !isExpanded
-            content.interactiveTopInset = max(NotchMetrics.notchHeight(for: screen), 24)
+            content.interactiveRect = collapsedNotchFootprint(for: screen)
         }
         // Small pill when idle, larger card when hovered. The window grows downward
         // from the notch; the pill animates into the card.
@@ -153,6 +153,18 @@ final class NotchWindowManager: NSObject {
         let x = (NotchMetrics.centerX(for: screen) - size.width / 2).rounded()
         let y = (screen.frame.maxY - size.height).rounded()
         return NSRect(x: x, y: y, width: size.width, height: size.height)
+    }
+
+    /// The notch footprint expressed in the collapsed window's content coordinate
+    /// space (non-flipped, origin bottom-left): the notch's own width, centered, in
+    /// the top band. This is the only region that keeps intercepting clicks while the
+    /// panel is idle. Kept in sync with `NotchMetrics.triggerRect` (screen space).
+    private func collapsedNotchFootprint(for screen: NSScreen) -> NSRect {
+        let content = NotchMetrics.collapsedSize(for: screen)
+        let notchW = NotchMetrics.notchWidth(for: screen)
+        let w = notchW > 0 ? notchW : min(content.width, 180)
+        let h = max(NotchMetrics.notchHeight(for: screen), 24)
+        return NSRect(x: (content.width - w) / 2, y: content.height - h, width: w, height: h)
     }
 
     private func observeSettings() {
@@ -457,24 +469,22 @@ enum NotchMetrics {
 /// views directly, bypassing `hitTest`, so drop-to-shelf keeps working here even
 /// while every click falls through.
 ///
-/// Pass-through is scoped to the strip *below* the notch band: the top
-/// `interactiveTopInset` points (the physical notch / menu-bar band) stay live so a
-/// right-click there still opens the context menu, while clicks lower down — over the
-/// browser tabs beneath the notch — fall through.
+/// Pass-through is scoped to everything outside `interactiveRect` — the physical
+/// notch footprint (its width, top-aligned to the notch band). Clicks on the notch
+/// itself stay live (right-click menu, click-to-expand); clicks in the menu bar
+/// beside the notch and in the strip below it — over the browser tabs — fall through.
 final class PassthroughContentView: NSView {
     var passesThroughClicks = false
-    /// Height, from the top edge, that stays clickable while collapsed.
-    var interactiveTopInset: CGFloat = 0
+    /// The only region that stays clickable while collapsed, in this view's own
+    /// (non-flipped, bottom-left origin) coordinate space. Everything else falls
+    /// through. Empty means the whole view falls through.
+    var interactiveRect: NSRect = .zero
 
     override func hitTest(_ point: NSPoint) -> NSView? {
         guard passesThroughClicks else { return super.hitTest(point) }
         // `point` is in the window's base coordinate system; map it into this view.
-        // The view is non-flipped, so the notch band is the top slice (near maxY).
         let local = convert(point, from: nil)
-        if local.y >= bounds.maxY - interactiveTopInset {
-            return super.hitTest(point)
-        }
-        return nil
+        return interactiveRect.contains(local) ? super.hitTest(point) : nil
     }
 }
 

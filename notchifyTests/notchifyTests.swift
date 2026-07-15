@@ -42,6 +42,41 @@ final class notchifyTests: XCTestCase {
         XCTAssertTrue(store.entries.isEmpty)
     }
 
+    // MARK: - Notch overlay click pass-through
+
+    /// The collapsed overlay must swallow clicks only on the notch footprint and let
+    /// every other click (menu bar beside the notch, tabs below it) fall through.
+    func testPassthroughHitTestOnlyCapturesInteractiveRect() {
+        let container = PassthroughContentView(frame: NSRect(x: 0, y: 0, width: 200, height: 80))
+        let child = NSView(frame: container.bounds)
+        child.autoresizingMask = [.width, .height]
+        container.addSubview(child)
+
+        // Host in a borderless window so `convert(_:from: nil)` maps window→view 1:1.
+        let window = NSWindow(contentRect: container.frame,
+                              styleMask: [.borderless], backing: .buffered, defer: false)
+        window.contentView = container
+
+        // Notch footprint: 80pt wide, centered, in the top 24pt band (non-flipped).
+        container.interactiveRect = NSRect(x: 60, y: 56, width: 80, height: 24)
+        container.passesThroughClicks = true
+
+        // On the notch → captured (returns the hosted view).
+        XCTAssertNotNil(container.hitTest(NSPoint(x: 100, y: 70)),
+                        "Clicks on the notch itself should be captured")
+        // Below the notch band (over the tabs) → passes through.
+        XCTAssertNil(container.hitTest(NSPoint(x: 100, y: 20)),
+                     "Clicks below the notch should fall through")
+        // Beside the notch in the top band (menu bar) → passes through.
+        XCTAssertNil(container.hitTest(NSPoint(x: 10, y: 70)),
+                     "Clicks in the menu bar beside the notch should fall through")
+
+        // When expanded (not passing through), the whole card is interactive again.
+        container.passesThroughClicks = false
+        XCTAssertNotNil(container.hitTest(NSPoint(x: 100, y: 20)),
+                        "While expanded every point should be interactive")
+    }
+
     func testFileShelfPersistsBetweenInstances() throws {
         let suiteName = "nookflow.tests.shelf.\(UUID().uuidString)"
         guard let defaults = UserDefaults(suiteName: suiteName) else {
