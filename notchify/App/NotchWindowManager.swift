@@ -30,7 +30,18 @@ final class NotchWindowManager: NSObject {
             defer: false
         )
         win.isReleasedWhenClosed = false
-        win.contentView = hosting.view
+
+        // Wrap the SwiftUI content in a passthrough container. While the panel is
+        // collapsed the container reports no hit for clicks, so they fall through to
+        // whatever sits below the notch (e.g. browser tabs) instead of being swallowed.
+        // Drag-and-drop still lands: AppKit resolves dragging destinations against
+        // registered views directly, not via hitTest.
+        let container = PassthroughContentView(frame: .zero)
+        container.wantsLayer = true
+        hosting.view.frame = container.bounds
+        hosting.view.autoresizingMask = [.width, .height]
+        container.addSubview(hosting.view)
+        win.contentView = container
 
         hostingController = hosting
         window = win
@@ -102,6 +113,14 @@ final class NotchWindowManager: NSObject {
 
     private func positionWindow(animated: Bool) {
         guard let screen = overlayScreen(), let win = window else { return }
+        // While collapsed, let clicks pass through to the app underneath so the strip
+        // below the notch stays clickable — but keep the notch band itself live so a
+        // right-click there still opens the menu. While expanded the card is fully
+        // interactive.
+        if let content = win.contentView as? PassthroughContentView {
+            content.passesThroughClicks = !isExpanded
+            content.interactiveTopInset = max(NotchMetrics.notchHeight(for: screen), 24)
+        }
         // Small pill when idle, larger card when hovered. The window grows downward
         // from the notch; the pill animates into the card.
         let size = isExpanded ? NotchMetrics.expandedSize(for: screen)
@@ -393,6 +412,38 @@ enum NotchMetrics {
     }
 }
 
+// MARK: - Passthrough content view
+
+/// Hosts the overlay's SwiftUI content and, while collapsed, makes the window
+/// transparent to clicks so they reach the app below the notch (e.g. browser tabs).
+///
+/// It returns `nil` from `hitTest(_:)` rather than toggling the window's
+/// `ignoresMouseEvents`, because `ignoresMouseEvents` also suppresses drag-and-drop
+/// onto the notch. Dragging destinations are resolved by AppKit against registered
+/// views directly, bypassing `hitTest`, so drop-to-shelf keeps working here even
+/// while every click falls through.
+///
+/// Pass-through is scoped to the strip *below* the notch band: the top
+/// `interactiveTopInset` points (the physical notch / menu-bar band) stay live so a
+/// right-click there still opens the context menu, while clicks lower down — over the
+/// browser tabs beneath the notch — fall through.
+final class PassthroughContentView: NSView {
+    var passesThroughClicks = false
+    /// Height, from the top edge, that stays clickable while collapsed.
+    var interactiveTopInset: CGFloat = 0
+
+    override func hitTest(_ point: NSPoint) -> NSView? {
+        guard passesThroughClicks else { return super.hitTest(point) }
+        // `point` is in the window's base coordinate system; map it into this view.
+        // The view is non-flipped, so the notch band is the top slice (near maxY).
+        let local = convert(point, from: nil)
+        if local.y >= bounds.maxY - interactiveTopInset {
+            return super.hitTest(point)
+        }
+        return nil
+    }
+}
+
 // MARK: - Custom NSWindow subclass
 
 final class NotchWindow: NSWindow {
@@ -408,9 +459,9 @@ final class NotchWindow: NSWindow {
         super.init(contentRect: contentRect, styleMask: style, backing: backingStoreType, defer: flag)
         isOpaque = false
         backgroundColor = .clear
-        // Always interactive: while idle the window only covers the camera-notch
-        // dead zone (no menu-bar items live there), so it can receive file drags
-        // without blocking anything.
+        // Kept interactive at the window level; click pass-through while collapsed is
+        // handled per-hit by PassthroughContentView so drag-and-drop onto the notch
+        // still works (see its note). Toggling ignoresMouseEvents would kill drops.
         ignoresMouseEvents = false
         isMovableByWindowBackground = false
         level = .statusBar
