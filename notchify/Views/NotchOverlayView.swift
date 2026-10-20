@@ -639,6 +639,11 @@ struct ShelfItemDragView: NSViewRepresentable {
             self.toolTip = fileName   // NSView.toolTip — readable full name on hover
         }
 
+        // The panel opens on hover without becoming active, so the press that starts a
+        // drag is a first click into an inactive window. Plain NSViews refuse that click
+        // (it only activates the window), and the drag never began.
+        override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+
         // Accept the click so the view receives the subsequent drag.
         override func mouseDown(with event: NSEvent) {}
 

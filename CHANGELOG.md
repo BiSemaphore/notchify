@@ -19,6 +19,9 @@ All notable changes to notchify are documented here. Versions follow
   ran into the footer and sat under the wordmark and the settings gear.
 - **Port Peek with an empty field.** The field shows `3000` as its placeholder, but
   searching with it empty did nothing. It now checks port 3000, the port it shows.
+- **Dragging files off the shelf.** With the panel opened by hovering, pressing on a
+  shelf item only activated the panel and the drag never started; it took a second
+  try. The first press now starts the drag.
 
 ## [0.2.0] - 2026-06-25
 
