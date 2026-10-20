@@ -3,6 +3,15 @@
 All notable changes to notchify are documented here. Versions follow
 `MAJOR.MINOR.PATCH`.
 
+## [Unreleased]
+
+### Fixed
+
+- **Dropping files on the notch.** macOS opens Mission Control as soon as a file drag
+  enters the menu bar, which swallowed every drop aimed at the notch. The shelf now
+  opens as a file drag approaches the notch, so the drop lands on the panel below the
+  menu bar.
+
 ## [0.2.0] - 2026-06-25
 
 ### Added

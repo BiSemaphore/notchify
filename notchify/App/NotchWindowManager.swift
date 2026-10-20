@@ -15,6 +15,8 @@ final class NotchWindowManager: NSObject {
     private var proximityWork: DispatchWorkItem?
     private var hoverIntentWork: DispatchWorkItem?
     private var collapseWorkItem: DispatchWorkItem?
+    private var dragPollTimer: Timer?
+    private var dragChangeCountAtMouseDown = NSPasteboard(name: .drag).changeCount
 
     /// How long the cursor must dwell on the notch before the panel opens. Short
     /// enough to feel instant for a deliberate hover, long enough that merely sweeping
@@ -208,10 +210,49 @@ final class NotchWindowManager: NSObject {
 
         globalClickMonitor = NSEvent.addGlobalMonitorForEvents(matching: .leftMouseDown) { [weak self] _ in
             self?.handleMouseDown(at: NSEvent.mouseLocation)
+            self?.startDragWatch()
         }
     }
 
+    // MARK: - File drags toward the notch
+
+    /// macOS opens Mission Control's Spaces bar as soon as a file drag enters the
+    /// menu-bar band, and that overlay swallows the drop, so a file aimed at the notch
+    /// never lands. Instead, while a file drag is in flight, open the shelf as soon as
+    /// the cursor reaches the card's footprint, and the drop lands on the card below
+    /// the menu bar. Polls only while the button is held, because another app's drag
+    /// session doesn't reliably deliver drag events to global monitors.
+    private func startDragWatch() {
+        dragChangeCountAtMouseDown = NSPasteboard(name: .drag).changeCount
+        dragPollTimer?.invalidate()
+        let timer = Timer(timeInterval: 0.05, repeats: true) { [weak self] t in
+            guard let self, NSEvent.pressedMouseButtons & 1 != 0 else {
+                t.invalidate()
+                return
+            }
+            self.evaluateFileDrag()
+        }
+        RunLoop.main.add(timer, forMode: .common)
+        dragPollTimer = timer
+    }
+
+    private func evaluateFileDrag() {
+        guard !isExpanded, settings.showFileShelf, let screen = overlayScreen() else { return }
+        // A fresh drag rewrites the drag pasteboard; an unchanged count means this is a
+        // window move or a selection, not a file someone is carrying.
+        let pasteboard = NSPasteboard(name: .drag)
+        guard pasteboard.changeCount != dragChangeCountAtMouseDown,
+              pasteboard.canReadObject(forClasses: [NSURL.self],
+                                       options: [.urlReadingFileURLsOnly: true]),
+              NotchMetrics.dragApproachRect(for: screen).contains(NSEvent.mouseLocation)
+        else { return }
+        NotificationCenter.default.post(name: .notchShowShelf, object: nil)
+        expand(animated: true)
+    }
+
     private func stopEventMonitoring() {
+        dragPollTimer?.invalidate()
+        dragPollTimer = nil
         proximityWork?.cancel()
         cancelExpandIntent()
         if let m = mouseMonitor {
@@ -442,6 +483,14 @@ enum NotchMetrics {
         // Constant size across tabs; each pane fills it, so no resizing on tab switch.
         let height = max(notchHeight(for: screen), 32) + 280
         return NSSize(width: 410, height: height)
+    }
+
+    /// Where a file drag opens the shelf: the open card's own footprint, so the cursor
+    /// is already over the drop zone when the card appears, below the menu bar.
+    static func dragApproachRect(for screen: NSScreen) -> NSRect {
+        let size = expandedSize(for: screen)
+        let x = centerX(for: screen) - size.width / 2
+        return NSRect(x: x, y: screen.frame.maxY - size.height, width: size.width, height: size.height)
     }
 
     /// Tight rect hugging just the notch. The card only opens while the cursor is

@@ -130,6 +130,9 @@ struct NotchOverlayView: View {
         }
         .onReceive(NotificationCenter.default.publisher(for: .notchExpand))   { _ in isExpanded = true }
         .onReceive(NotificationCenter.default.publisher(for: .notchCollapse)) { _ in isExpanded = false }
+        .onReceive(NotificationCenter.default.publisher(for: .notchShowShelf)) { _ in
+            if settings.showFileShelf { tab = .shelf }
+        }
         .contextMenu {
             Button("Settings") { openSettingsWindow() }
             Button("Quit notchify") { NSApp.terminate(nil) }
@@ -710,4 +713,5 @@ extension Notification.Name {
     static let notchRequestExpand = Notification.Name("NotchRequestExpandNotification")
     static let notchOpenSettings  = Notification.Name("NotchOpenSettingsNotification")
     static let notchToggle        = Notification.Name("NotchToggleNotification")
+    static let notchShowShelf     = Notification.Name("NotchShowShelfNotification")
 }
