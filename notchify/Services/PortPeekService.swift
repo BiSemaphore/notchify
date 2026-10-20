@@ -11,7 +11,8 @@ struct PortProcess: Identifiable, Equatable {
 enum PortPeek {
     static func processes(onPort port: Int, completion: @escaping ([PortProcess]) -> Void) {
         DispatchQueue.global(qos: .userInitiated).async {
-            let output = run("/usr/sbin/lsof", ["-nP", "-iTCP:\(port)", "-sTCP:LISTEN"])
+            // `+c 0` prints the full command name; lsof truncates it to 9 chars otherwise.
+            let output = run("/usr/sbin/lsof", ["+c", "0", "-nP", "-iTCP:\(port)", "-sTCP:LISTEN"])
             var result: [PortProcess] = []
             var seen = Set<Int32>()
             // Skip the header line; columns are: COMMAND PID USER ...
@@ -19,7 +20,9 @@ enum PortPeek {
                 let cols = line.split(whereSeparator: { $0 == " " || $0 == "\t" })
                 guard cols.count >= 2, let pid = Int32(cols[1]) else { continue }
                 if seen.insert(pid).inserted {
-                    result.append(PortProcess(pid: pid, command: String(cols[0])))
+                    // lsof escapes spaces in names ("Google\x20Chrome") so columns stay split.
+                    let command = cols[0].replacingOccurrences(of: "\\x20", with: " ")
+                    result.append(PortProcess(pid: pid, command: command))
                 }
             }
             DispatchQueue.main.async { completion(result) }

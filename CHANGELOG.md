@@ -11,6 +11,8 @@ All notable changes to notchify are documented here. Versions follow
   enters the menu bar, which swallowed every drop aimed at the notch. The shelf now
   opens as a file drag approaches the notch, so the drop lands on the panel below the
   menu bar.
+- **Port Peek process names.** Names longer than 9 characters were cut off
+  (`python3.1` for `python3.12`). They now show in full, spaces included.
 
 ## [0.2.0] - 2026-06-25
 
