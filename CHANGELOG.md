@@ -26,6 +26,11 @@ All notable changes to notchify are documented here. Versions follow
   were offered only as file promises, which Chrome, Slack, VS Code and other
   Chromium-based apps ignore, so the drop did nothing there. The drag now carries the
   file's URL as well; Finder and Mail still copy the file, never move it.
+- **Panel tucking away after a click.** After clicking anything in the panel (a tab,
+  a filter, a tool), moving the cursor away left it open until another app took
+  focus. It now tucks away as soon as the cursor leaves, clicked or not. Picking a
+  color is the exception: the panel stays open with the result until the cursor comes
+  back or you click elsewhere.
 
 ## [0.2.0] - 2026-06-25
 

@@ -9,6 +9,7 @@ final class NotchWindowManager: NSObject {
     private var hostingController: NSHostingController<NotchOverlayView>?
     private let settings = NotchSettings.shared
     private var mouseMonitor: Any?
+    private var localMoveMonitor: Any?
     private var localClickMonitor: Any?
     private var globalClickMonitor: Any?
     private var isExpanded = false
@@ -16,6 +17,10 @@ final class NotchWindowManager: NSObject {
     private var hoverIntentWork: DispatchWorkItem?
     private var collapseWorkItem: DispatchWorkItem?
     private var dragPollTimer: Timer?
+    /// Set by the color picker: the card stays open with the cursor away from it,
+    /// until the cursor comes back or the user clicks elsewhere.
+    private var holdOpen = false
+    private var samplingActive = false
     private var dragChangeCountAtMouseDown = NSPasteboard(name: .drag).changeCount
 
     /// How long the cursor must dwell on the notch before the panel opens. Short
@@ -73,6 +78,18 @@ final class NotchWindowManager: NSObject {
             self,
             selector: #selector(handleRequestExpand),
             name: .notchRequestExpand,
+            object: nil
+        )
+        NotificationCenter.default.addObserver(
+            self,
+            selector: #selector(handleSamplingBegan),
+            name: .notchSamplingBegan,
+            object: nil
+        )
+        NotificationCenter.default.addObserver(
+            self,
+            selector: #selector(handleSamplingEnded),
+            name: .notchSamplingEnded,
             object: nil
         )
         // The global hotkey toggles the panel open/closed.
@@ -188,19 +205,14 @@ final class NotchWindowManager: NSObject {
         stopEventMonitoring()
 
         mouseMonitor = NSEvent.addGlobalMonitorForEvents(matching: .mouseMoved) { [weak self] _ in
-            guard let self else { return }
-            // Cheap early-out: while collapsed, ignore cursor movement that is nowhere
-            // near the notch so we don't schedule proximity work across the whole screen.
-            // The expand zone only reaches a few points below the pill, so a 120pt margin
-            // never misses an approach.
-            if !self.isExpanded, let win = self.window,
-               NSEvent.mouseLocation.y < win.frame.minY - 120 {
-                return
-            }
-            self.proximityWork?.cancel()
-            let work = DispatchWorkItem { [weak self] in self?.evaluateCursorProximity() }
-            self.proximityWork = work
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.012, execute: work)
+            self?.handleMouseMoved()
+        }
+        // A global monitor never sees events delivered to this app. Once a click in the
+        // card makes it the key window, cursor moves go to us instead, so without this
+        // the card stayed open after the cursor left until another app took focus.
+        localMoveMonitor = NSEvent.addLocalMonitorForEvents(matching: .mouseMoved) { [weak self] event in
+            self?.handleMouseMoved()
+            return event
         }
 
         localClickMonitor = NSEvent.addLocalMonitorForEvents(matching: .leftMouseDown) { [weak self] event in
@@ -212,6 +224,21 @@ final class NotchWindowManager: NSObject {
             self?.handleMouseDown(at: NSEvent.mouseLocation)
             self?.startDragWatch()
         }
+    }
+
+    private func handleMouseMoved() {
+        // Cheap early-out: while collapsed, ignore cursor movement that is nowhere
+        // near the notch so we don't schedule proximity work across the whole screen.
+        // The expand zone only reaches a few points below the pill, so a 120pt margin
+        // never misses an approach.
+        if !isExpanded, let win = window,
+           NSEvent.mouseLocation.y < win.frame.minY - 120 {
+            return
+        }
+        proximityWork?.cancel()
+        let work = DispatchWorkItem { [weak self] in self?.evaluateCursorProximity() }
+        proximityWork = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.012, execute: work)
     }
 
     // MARK: - File drags toward the notch
@@ -259,6 +286,10 @@ final class NotchWindowManager: NSObject {
             NSEvent.removeMonitor(m)
             mouseMonitor = nil
         }
+        if let m = localMoveMonitor {
+            NSEvent.removeMonitor(m)
+            localMoveMonitor = nil
+        }
         if let m = localClickMonitor {
             NSEvent.removeMonitor(m)
             localClickMonitor = nil
@@ -286,8 +317,9 @@ final class NotchWindowManager: NSObject {
             if isExpanded {
                 // Generous keep-alive once the card is open so it doesn't flicker shut.
                 if win.frame.insetBy(dx: -14, dy: -14).contains(mouse) {
+                    holdOpen = false        // back on the card: normal hover rules again
                     expand(animated: true)  // no-op while open; just refreshes keep-alive
-                } else {
+                } else if !holdOpen {
                     scheduleCollapseIfNeeded()
                 }
             } else {
@@ -309,7 +341,8 @@ final class NotchWindowManager: NSObject {
         guard let win = window else { return }
 
         if isExpanded {
-            if !win.frame.contains(point) && !settings.isPinned {
+            // The click that picks a color lands outside the card; it is not a dismissal.
+            if !win.frame.contains(point) && !settings.isPinned && !samplingActive {
                 collapse(animated: true)
             }
             return
@@ -321,6 +354,20 @@ final class NotchWindowManager: NSObject {
 
     @objc private func handleRequestExpand() {
         expand(animated: true)
+    }
+
+    @objc private func handleSamplingBegan() {
+        samplingActive = true
+        holdOpen = true
+        collapseWorkItem?.cancel()
+    }
+
+    @objc private func handleSamplingEnded() {
+        // The picking click is still being delivered to the click monitors; let it
+        // pass before outside clicks dismiss the card again.
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { [weak self] in
+            self?.samplingActive = false
+        }
     }
 
     @objc private func handleToggle() {
@@ -373,12 +420,13 @@ final class NotchWindowManager: NSObject {
         }
         guard isExpanded else { return }
         isExpanded = false
+        holdOpen = false
         NotificationCenter.default.post(name: .notchCollapse, object: nil)
         positionWindow(animated: animated)
     }
 
     private func scheduleCollapseIfNeeded() {
-        guard isExpanded, !settings.isPinned else { return }
+        guard isExpanded, !settings.isPinned, !holdOpen else { return }
 
         collapseWorkItem?.cancel()
         let delay = settings.collapseDelay
@@ -388,7 +436,7 @@ final class NotchWindowManager: NSObject {
         }
 
         let work = DispatchWorkItem { [weak self] in
-            guard let self, let win = self.window else { return }
+            guard let self, let win = self.window, !self.holdOpen else { return }
             guard !win.frame.insetBy(dx: -10, dy: -10).contains(NSEvent.mouseLocation) else { return }
             self.collapse(animated: true)
         }

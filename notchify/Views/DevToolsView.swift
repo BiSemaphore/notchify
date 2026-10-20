@@ -288,8 +288,12 @@ enum ScreenColorPicker {
     static func pick(_ completion: @escaping (NSColor?) -> Void) {
         let s = NSColorSampler()
         sampler = s   // hold a reference until the async selection returns
+        // The cursor leaves the card to sample; tell the window to stay open so the
+        // picked color is still on screen afterwards.
+        NotificationCenter.default.post(name: .notchSamplingBegan, object: nil)
         s.show { color in
             sampler = nil
+            NotificationCenter.default.post(name: .notchSamplingEnded, object: nil)
             completion(color)
         }
     }

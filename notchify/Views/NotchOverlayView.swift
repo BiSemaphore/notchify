@@ -739,4 +739,6 @@ extension Notification.Name {
     static let notchOpenSettings  = Notification.Name("NotchOpenSettingsNotification")
     static let notchToggle        = Notification.Name("NotchToggleNotification")
     static let notchShowShelf     = Notification.Name("NotchShowShelfNotification")
+    static let notchSamplingBegan = Notification.Name("NotchSamplingBeganNotification")
+    static let notchSamplingEnded = Notification.Name("NotchSamplingEndedNotification")
 }
