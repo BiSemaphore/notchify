@@ -168,7 +168,7 @@ struct DevToolsPane: View {
                             Text(proc.command)
                                 .font(.system(size: 12, weight: .semibold, design: .rounded))
                                 .foregroundStyle(Color.ink.opacity(0.82))
-                            Text("\(proc.pid)")
+                            Text(verbatim: String(proc.pid))
                                 .font(.system(size: 11, weight: .medium, design: .monospaced))
                                 .foregroundStyle(Color.ink.opacity(0.4))
                             Spacer(minLength: 0)
@@ -181,7 +181,7 @@ struct DevToolsPane: View {
                             }
                             .buttonStyle(.plain)
                             .pointerCursor()
-                            .help("Kill PID \(proc.pid)")
+                            .help("Kill PID " + String(proc.pid))
                         }
                         .padding(.horizontal, 11)
                         .padding(.vertical, 7)

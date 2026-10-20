@@ -13,6 +13,8 @@ All notable changes to notchify are documented here. Versions follow
   menu bar.
 - **Port Peek process names.** Names longer than 9 characters were cut off
   (`python3.1` for `python3.12`). They now show in full, spaces included.
+- **Port Peek PIDs.** PIDs showed with a thousands separator (`47,721`), so they
+  could not be read or copied as a PID. They now show as plain numbers.
 
 ## [0.2.0] - 2026-06-25
 
