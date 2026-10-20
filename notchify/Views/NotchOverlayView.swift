@@ -582,6 +582,25 @@ struct ShelfItemDragView: NSViewRepresentable {
         (nsView as? DragSourceView)?.update(url: url, fileName: fileName, onReveal: onReveal, onRemove: onRemove)
     }
 
+    /// A file promise that also carries the shelf file's URL. Chromium-based targets
+    /// (Chrome, Slack, VS Code and other Electron apps) ignore promise-only drags, so a
+    /// drop there did nothing; they read the plain file URL instead. Finder and Mail
+    /// still get the promise. The drag only allows .copy, so the original never moves.
+    final class FileURLPromiseProvider: NSFilePromiseProvider {
+        var fileURL: URL?
+
+        override func writableTypes(for pasteboard: NSPasteboard) -> [NSPasteboard.PasteboardType] {
+            super.writableTypes(for: pasteboard) + (fileURL == nil ? [] : [.fileURL])
+        }
+
+        override func pasteboardPropertyList(forType type: NSPasteboard.PasteboardType) -> Any? {
+            if type == .fileURL, let fileURL {
+                return (fileURL as NSURL).pasteboardPropertyList(forType: .fileURL)
+            }
+            return super.pasteboardPropertyList(forType: type)
+        }
+    }
+
     final class DragSourceView: NSView, NSDraggingSource, NSFilePromiseProviderDelegate {
         private var fileURL = URL(fileURLWithPath: "/")
         private var onReveal: (() -> Void)?
@@ -649,7 +668,8 @@ struct ShelfItemDragView: NSViewRepresentable {
 
         override func mouseDragged(with event: NSEvent) {
             let type = UTType(filenameExtension: fileURL.pathExtension) ?? .data
-            let provider = NSFilePromiseProvider(fileType: type.identifier, delegate: self)
+            let provider = FileURLPromiseProvider(fileType: type.identifier, delegate: self)
+            provider.fileURL = fileURL
             let item = NSDraggingItem(pasteboardWriter: provider)
 
             let icon = NSWorkspace.shared.icon(forFile: fileURL.path)

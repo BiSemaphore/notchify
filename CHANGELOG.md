@@ -22,6 +22,10 @@ All notable changes to notchify are documented here. Versions follow
 - **Dragging files off the shelf.** With the panel opened by hovering, pressing on a
   shelf item only activated the panel and the drag never started; it took a second
   try. The first press now starts the drag.
+- **Dropping shelf files into Chrome and Electron apps.** Files dragged off the shelf
+  were offered only as file promises, which Chrome, Slack, VS Code and other
+  Chromium-based apps ignore, so the drop did nothing there. The drag now carries the
+  file's URL as well; Finder and Mail still copy the file, never move it.
 
 ## [0.2.0] - 2026-06-25
 
