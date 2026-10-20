@@ -130,6 +130,9 @@ struct NotchOverlayView: View {
         }
         .onReceive(NotificationCenter.default.publisher(for: .notchExpand))   { _ in isExpanded = true }
         .onReceive(NotificationCenter.default.publisher(for: .notchCollapse)) { _ in isExpanded = false }
+        .onReceive(NotificationCenter.default.publisher(for: .notchShowShelf)) { _ in
+            if settings.showFileShelf { tab = .shelf }
+        }
         .contextMenu {
             Button("Settings") { openSettingsWindow() }
             Button("Quit notchify") { NSApp.terminate(nil) }
@@ -579,6 +582,25 @@ struct ShelfItemDragView: NSViewRepresentable {
         (nsView as? DragSourceView)?.update(url: url, fileName: fileName, onReveal: onReveal, onRemove: onRemove)
     }
 
+    /// A file promise that also carries the shelf file's URL. Chromium-based targets
+    /// (Chrome, Slack, VS Code and other Electron apps) ignore promise-only drags, so a
+    /// drop there did nothing; they read the plain file URL instead. Finder and Mail
+    /// still get the promise. The drag only allows .copy, so the original never moves.
+    final class FileURLPromiseProvider: NSFilePromiseProvider {
+        var fileURL: URL?
+
+        override func writableTypes(for pasteboard: NSPasteboard) -> [NSPasteboard.PasteboardType] {
+            super.writableTypes(for: pasteboard) + (fileURL == nil ? [] : [.fileURL])
+        }
+
+        override func pasteboardPropertyList(forType type: NSPasteboard.PasteboardType) -> Any? {
+            if type == .fileURL, let fileURL {
+                return (fileURL as NSURL).pasteboardPropertyList(forType: .fileURL)
+            }
+            return super.pasteboardPropertyList(forType: type)
+        }
+    }
+
     final class DragSourceView: NSView, NSDraggingSource, NSFilePromiseProviderDelegate {
         private var fileURL = URL(fileURLWithPath: "/")
         private var onReveal: (() -> Void)?
@@ -636,12 +658,18 @@ struct ShelfItemDragView: NSViewRepresentable {
             self.toolTip = fileName   // NSView.toolTip — readable full name on hover
         }
 
+        // The panel opens on hover without becoming active, so the press that starts a
+        // drag is a first click into an inactive window. Plain NSViews refuse that click
+        // (it only activates the window), and the drag never began.
+        override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+
         // Accept the click so the view receives the subsequent drag.
         override func mouseDown(with event: NSEvent) {}
 
         override func mouseDragged(with event: NSEvent) {
             let type = UTType(filenameExtension: fileURL.pathExtension) ?? .data
-            let provider = NSFilePromiseProvider(fileType: type.identifier, delegate: self)
+            let provider = FileURLPromiseProvider(fileType: type.identifier, delegate: self)
+            provider.fileURL = fileURL
             let item = NSDraggingItem(pasteboardWriter: provider)
 
             let icon = NSWorkspace.shared.icon(forFile: fileURL.path)
@@ -710,4 +738,7 @@ extension Notification.Name {
     static let notchRequestExpand = Notification.Name("NotchRequestExpandNotification")
     static let notchOpenSettings  = Notification.Name("NotchOpenSettingsNotification")
     static let notchToggle        = Notification.Name("NotchToggleNotification")
+    static let notchShowShelf     = Notification.Name("NotchShowShelfNotification")
+    static let notchSamplingBegan = Notification.Name("NotchSamplingBeganNotification")
+    static let notchSamplingEnded = Notification.Name("NotchSamplingEndedNotification")
 }

@@ -3,6 +3,35 @@
 All notable changes to notchify are documented here. Versions follow
 `MAJOR.MINOR.PATCH`.
 
+## [Unreleased]
+
+### Fixed
+
+- **Dropping files on the notch.** macOS opens Mission Control as soon as a file drag
+  enters the menu bar, which swallowed every drop aimed at the notch. The shelf now
+  opens as a file drag approaches the notch, so the drop lands on the panel below the
+  menu bar.
+- **Port Peek process names.** Names longer than 9 characters were cut off
+  (`python3.1` for `python3.12`). They now show in full, spaces included.
+- **Port Peek PIDs.** PIDs showed with a thousands separator (`47,721`), so they
+  could not be read or copied as a PID. They now show as plain numbers.
+- **Tools tab layout.** With a color picked and a port result showing, the result row
+  ran into the footer and sat under the wordmark and the settings gear.
+- **Port Peek with an empty field.** The field shows `3000` as its placeholder, but
+  searching with it empty did nothing. It now checks port 3000, the port it shows.
+- **Dragging files off the shelf.** With the panel opened by hovering, pressing on a
+  shelf item only activated the panel and the drag never started; it took a second
+  try. The first press now starts the drag.
+- **Dropping shelf files into Chrome and Electron apps.** Files dragged off the shelf
+  were offered only as file promises, which Chrome, Slack, VS Code and other
+  Chromium-based apps ignore, so the drop did nothing there. The drag now carries the
+  file's URL as well; Finder and Mail still copy the file, never move it.
+- **Panel tucking away after a click.** After clicking anything in the panel (a tab,
+  a filter, a tool), moving the cursor away left it open until another app took
+  focus. It now tucks away as soon as the cursor leaves, clicked or not. Picking a
+  color is the exception: the panel stays open with the result until the cursor comes
+  back or you click elsewhere.
+
 ## [0.2.0] - 2026-06-25
 
 ### Added

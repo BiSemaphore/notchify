@@ -9,11 +9,24 @@ final class NotchWindowManager: NSObject {
     private var hostingController: NSHostingController<NotchOverlayView>?
     private let settings = NotchSettings.shared
     private var mouseMonitor: Any?
+    private var localMoveMonitor: Any?
     private var localClickMonitor: Any?
     private var globalClickMonitor: Any?
     private var isExpanded = false
     private var proximityWork: DispatchWorkItem?
+    private var hoverIntentWork: DispatchWorkItem?
     private var collapseWorkItem: DispatchWorkItem?
+    private var dragPollTimer: Timer?
+    /// Set by the color picker: the card stays open with the cursor away from it,
+    /// until the cursor comes back or the user clicks elsewhere.
+    private var holdOpen = false
+    private var samplingActive = false
+    private var dragChangeCountAtMouseDown = NSPasteboard(name: .drag).changeCount
+
+    /// How long the cursor must dwell on the notch before the panel opens. Short
+    /// enough to feel instant for a deliberate hover, long enough that merely sweeping
+    /// the cursor across the top-center doesn't pop the panel open over the tabs.
+    private let hoverIntentDelay: TimeInterval = 0.16
     private var currentScreenID: String?
     private var settingsObserver: AnyCancellable?
 
@@ -30,7 +43,18 @@ final class NotchWindowManager: NSObject {
             defer: false
         )
         win.isReleasedWhenClosed = false
-        win.contentView = hosting.view
+
+        // Wrap the SwiftUI content in a passthrough container. While the panel is
+        // collapsed the container reports no hit for clicks, so they fall through to
+        // whatever sits below the notch (e.g. browser tabs) instead of being swallowed.
+        // Drag-and-drop still lands: AppKit resolves dragging destinations against
+        // registered views directly, not via hitTest.
+        let container = PassthroughContentView(frame: .zero)
+        container.wantsLayer = true
+        hosting.view.frame = container.bounds
+        hosting.view.autoresizingMask = [.width, .height]
+        container.addSubview(hosting.view)
+        win.contentView = container
 
         hostingController = hosting
         window = win
@@ -54,6 +78,18 @@ final class NotchWindowManager: NSObject {
             self,
             selector: #selector(handleRequestExpand),
             name: .notchRequestExpand,
+            object: nil
+        )
+        NotificationCenter.default.addObserver(
+            self,
+            selector: #selector(handleSamplingBegan),
+            name: .notchSamplingBegan,
+            object: nil
+        )
+        NotificationCenter.default.addObserver(
+            self,
+            selector: #selector(handleSamplingEnded),
+            name: .notchSamplingEnded,
             object: nil
         )
         // The global hotkey toggles the panel open/closed.
@@ -102,6 +138,14 @@ final class NotchWindowManager: NSObject {
 
     private func positionWindow(animated: Bool) {
         guard let screen = overlayScreen(), let win = window else { return }
+        // While collapsed, let clicks pass through to the app underneath everywhere
+        // except the notch footprint itself — so the menu bar beside the notch and the
+        // strip below it (the browser tabs) stay clickable, while a right-click / click
+        // on the notch still works. While expanded the card is fully interactive.
+        if let content = win.contentView as? PassthroughContentView {
+            content.passesThroughClicks = !isExpanded
+            content.interactiveRect = collapsedNotchFootprint(for: screen)
+        }
         // Small pill when idle, larger card when hovered. The window grows downward
         // from the notch; the pill animates into the card.
         let size = isExpanded ? NotchMetrics.expandedSize(for: screen)
@@ -130,6 +174,18 @@ final class NotchWindowManager: NSObject {
         return NSRect(x: x, y: y, width: size.width, height: size.height)
     }
 
+    /// The notch footprint expressed in the collapsed window's content coordinate
+    /// space (non-flipped, origin bottom-left): the notch's own width, centered, in
+    /// the top band. This is the only region that keeps intercepting clicks while the
+    /// panel is idle. Kept in sync with `NotchMetrics.triggerRect` (screen space).
+    private func collapsedNotchFootprint(for screen: NSScreen) -> NSRect {
+        let content = NotchMetrics.collapsedSize(for: screen)
+        let notchW = NotchMetrics.notchWidth(for: screen)
+        let w = notchW > 0 ? notchW : min(content.width, 180)
+        let h = max(NotchMetrics.notchHeight(for: screen), 24)
+        return NSRect(x: (content.width - w) / 2, y: content.height - h, width: w, height: h)
+    }
+
     private func observeSettings() {
         settingsObserver?.cancel()
         settingsObserver = settings.objectWillChange
@@ -149,19 +205,14 @@ final class NotchWindowManager: NSObject {
         stopEventMonitoring()
 
         mouseMonitor = NSEvent.addGlobalMonitorForEvents(matching: .mouseMoved) { [weak self] _ in
-            guard let self else { return }
-            // Cheap early-out: while collapsed, ignore cursor movement that is nowhere
-            // near the notch so we don't schedule proximity work across the whole screen.
-            // The expand zone only reaches a few points below the pill, so a 120pt margin
-            // never misses an approach.
-            if !self.isExpanded, let win = self.window,
-               NSEvent.mouseLocation.y < win.frame.minY - 120 {
-                return
-            }
-            self.proximityWork?.cancel()
-            let work = DispatchWorkItem { [weak self] in self?.evaluateCursorProximity() }
-            self.proximityWork = work
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.012, execute: work)
+            self?.handleMouseMoved()
+        }
+        // A global monitor never sees events delivered to this app. Once a click in the
+        // card makes it the key window, cursor moves go to us instead, so without this
+        // the card stayed open after the cursor left until another app took focus.
+        localMoveMonitor = NSEvent.addLocalMonitorForEvents(matching: .mouseMoved) { [weak self] event in
+            self?.handleMouseMoved()
+            return event
         }
 
         localClickMonitor = NSEvent.addLocalMonitorForEvents(matching: .leftMouseDown) { [weak self] event in
@@ -171,13 +222,73 @@ final class NotchWindowManager: NSObject {
 
         globalClickMonitor = NSEvent.addGlobalMonitorForEvents(matching: .leftMouseDown) { [weak self] _ in
             self?.handleMouseDown(at: NSEvent.mouseLocation)
+            self?.startDragWatch()
         }
     }
 
+    private func handleMouseMoved() {
+        // Cheap early-out: while collapsed, ignore cursor movement that is nowhere
+        // near the notch so we don't schedule proximity work across the whole screen.
+        // The expand zone only reaches a few points below the pill, so a 120pt margin
+        // never misses an approach.
+        if !isExpanded, let win = window,
+           NSEvent.mouseLocation.y < win.frame.minY - 120 {
+            return
+        }
+        proximityWork?.cancel()
+        let work = DispatchWorkItem { [weak self] in self?.evaluateCursorProximity() }
+        proximityWork = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.012, execute: work)
+    }
+
+    // MARK: - File drags toward the notch
+
+    /// macOS opens Mission Control's Spaces bar as soon as a file drag enters the
+    /// menu-bar band, and that overlay swallows the drop, so a file aimed at the notch
+    /// never lands. Instead, while a file drag is in flight, open the shelf as soon as
+    /// the cursor reaches the card's footprint, and the drop lands on the card below
+    /// the menu bar. Polls only while the button is held, because another app's drag
+    /// session doesn't reliably deliver drag events to global monitors.
+    private func startDragWatch() {
+        dragChangeCountAtMouseDown = NSPasteboard(name: .drag).changeCount
+        dragPollTimer?.invalidate()
+        let timer = Timer(timeInterval: 0.05, repeats: true) { [weak self] t in
+            guard let self, NSEvent.pressedMouseButtons & 1 != 0 else {
+                t.invalidate()
+                return
+            }
+            self.evaluateFileDrag()
+        }
+        RunLoop.main.add(timer, forMode: .common)
+        dragPollTimer = timer
+    }
+
+    private func evaluateFileDrag() {
+        guard !isExpanded, settings.showFileShelf, let screen = overlayScreen() else { return }
+        // A fresh drag rewrites the drag pasteboard; an unchanged count means this is a
+        // window move or a selection, not a file someone is carrying.
+        let pasteboard = NSPasteboard(name: .drag)
+        guard pasteboard.changeCount != dragChangeCountAtMouseDown,
+              pasteboard.canReadObject(forClasses: [NSURL.self],
+                                       options: [.urlReadingFileURLsOnly: true]),
+              NotchMetrics.dragApproachRect(for: screen).contains(NSEvent.mouseLocation)
+        else { return }
+        NotificationCenter.default.post(name: .notchShowShelf, object: nil)
+        expand(animated: true)
+    }
+
     private func stopEventMonitoring() {
+        dragPollTimer?.invalidate()
+        dragPollTimer = nil
+        proximityWork?.cancel()
+        cancelExpandIntent()
         if let m = mouseMonitor {
             NSEvent.removeMonitor(m)
             mouseMonitor = nil
+        }
+        if let m = localMoveMonitor {
+            NSEvent.removeMonitor(m)
+            localMoveMonitor = nil
         }
         if let m = localClickMonitor {
             NSEvent.removeMonitor(m)
@@ -203,20 +314,23 @@ final class NotchWindowManager: NSObject {
                 return
             }
 
-            let expandZone: NSRect
             if isExpanded {
                 // Generous keep-alive once the card is open so it doesn't flicker shut.
-                expandZone = win.frame.insetBy(dx: -14, dy: -14)
+                if win.frame.insetBy(dx: -14, dy: -14).contains(mouse) {
+                    holdOpen = false        // back on the card: normal hover rules again
+                    expand(animated: true)  // no-op while open; just refreshes keep-alive
+                } else if !holdOpen {
+                    scheduleCollapseIfNeeded()
+                }
             } else {
-                // Tight rect around just the notch, so the card only opens when the
-                // cursor is genuinely near the notch, not the whole pill width.
-                expandZone = NotchMetrics.triggerRect(for: screen)
-            }
-
-            if expandZone.contains(mouse) {
-                expand(animated: true)
-            } else {
-                scheduleCollapseIfNeeded()
+                // Collapsed: require a brief dwell on the notch before opening, so
+                // sweeping the cursor across the top-center doesn't pop the panel open.
+                if NotchMetrics.triggerRect(for: screen).contains(mouse) {
+                    scheduleExpandIntent()
+                } else {
+                    cancelExpandIntent()
+                    scheduleCollapseIfNeeded()
+                }
             }
         } else if isExpanded, !win.frame.insetBy(dx: -8, dy: -8).contains(mouse) {
             scheduleCollapseIfNeeded()
@@ -227,7 +341,8 @@ final class NotchWindowManager: NSObject {
         guard let win = window else { return }
 
         if isExpanded {
-            if !win.frame.contains(point) && !settings.isPinned {
+            // The click that picks a color lands outside the card; it is not a dismissal.
+            if !win.frame.contains(point) && !settings.isPinned && !samplingActive {
                 collapse(animated: true)
             }
             return
@@ -241,6 +356,20 @@ final class NotchWindowManager: NSObject {
         expand(animated: true)
     }
 
+    @objc private func handleSamplingBegan() {
+        samplingActive = true
+        holdOpen = true
+        collapseWorkItem?.cancel()
+    }
+
+    @objc private func handleSamplingEnded() {
+        // The picking click is still being delivered to the click monitors; let it
+        // pass before outside clicks dismiss the card again.
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { [weak self] in
+            self?.samplingActive = false
+        }
+    }
+
     @objc private func handleToggle() {
         if isExpanded {
             collapse(animated: true)
@@ -249,8 +378,30 @@ final class NotchWindowManager: NSObject {
         }
     }
 
+    /// Arm a one-shot timer that opens the panel only if the cursor is still on the
+    /// notch when it fires. Re-arming is a no-op while a timer is already pending, so
+    /// continuous hover doesn't keep resetting the dwell.
+    private func scheduleExpandIntent() {
+        guard !isExpanded, hoverIntentWork == nil else { return }
+        let work = DispatchWorkItem { [weak self] in
+            guard let self else { return }
+            self.hoverIntentWork = nil
+            guard !self.isExpanded, let screen = self.overlayScreen(),
+                  NotchMetrics.triggerRect(for: screen).contains(NSEvent.mouseLocation) else { return }
+            self.expand(animated: true)
+        }
+        hoverIntentWork = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + hoverIntentDelay, execute: work)
+    }
+
+    private func cancelExpandIntent() {
+        hoverIntentWork?.cancel()
+        hoverIntentWork = nil
+    }
+
     private func expand(animated: Bool) {
         collapseWorkItem?.cancel()
+        cancelExpandIntent()
         guard !isExpanded else { return }
         isExpanded = true
         NotificationCenter.default.post(name: .notchExpand, object: nil)
@@ -269,12 +420,13 @@ final class NotchWindowManager: NSObject {
         }
         guard isExpanded else { return }
         isExpanded = false
+        holdOpen = false
         NotificationCenter.default.post(name: .notchCollapse, object: nil)
         positionWindow(animated: animated)
     }
 
     private func scheduleCollapseIfNeeded() {
-        guard isExpanded, !settings.isPinned else { return }
+        guard isExpanded, !settings.isPinned, !holdOpen else { return }
 
         collapseWorkItem?.cancel()
         let delay = settings.collapseDelay
@@ -284,7 +436,7 @@ final class NotchWindowManager: NSObject {
         }
 
         let work = DispatchWorkItem { [weak self] in
-            guard let self, let win = self.window else { return }
+            guard let self, let win = self.window, !self.holdOpen else { return }
             guard !win.frame.insetBy(dx: -10, dy: -10).contains(NSEvent.mouseLocation) else { return }
             self.collapse(animated: true)
         }
@@ -381,15 +533,55 @@ enum NotchMetrics {
         return NSSize(width: 410, height: height)
     }
 
+    /// Where a file drag opens the shelf: the open card's own footprint, so the cursor
+    /// is already over the drop zone when the card appears, below the menu bar.
+    static func dragApproachRect(for screen: NSScreen) -> NSRect {
+        let size = expandedSize(for: screen)
+        let x = centerX(for: screen) - size.width / 2
+        return NSRect(x: x, y: screen.frame.maxY - size.height, width: size.width, height: size.height)
+    }
+
     /// Tight rect hugging just the notch. The card only opens while the cursor is
     /// inside this, so hovering near (but not at) the notch does nothing.
     static func triggerRect(for screen: NSScreen) -> NSRect {
+        // Hug the notch footprint itself — no padding — so only a hover genuinely on
+        // the notch arms the open. The dwell timer guards against quick sweeps.
         let notchW = notchWidth(for: screen)
-        let width = (notchW > 0 ? notchW : 180) + 20
-        let height = max(notchHeight(for: screen), 22) + 14
+        let width = notchW > 0 ? notchW : 180
+        let height = max(notchHeight(for: screen), 22)
         let x = centerX(for: screen) - width / 2
         let y = screen.frame.maxY - height
         return NSRect(x: x, y: y, width: width, height: height)
+    }
+}
+
+// MARK: - Passthrough content view
+
+/// Hosts the overlay's SwiftUI content and, while collapsed, makes the window
+/// transparent to clicks so they reach the app below the notch (e.g. browser tabs).
+///
+/// It returns `nil` from `hitTest(_:)` rather than toggling the window's
+/// `ignoresMouseEvents`, because `ignoresMouseEvents` also suppresses drag-and-drop
+/// onto the notch. Dragging destinations are resolved by AppKit against registered
+/// views directly, bypassing `hitTest`, so drop-to-shelf keeps working here even
+/// while every click falls through.
+///
+/// Pass-through is scoped to everything outside `interactiveRect` — the physical
+/// notch footprint (its width, top-aligned to the notch band). Clicks on the notch
+/// itself stay live (right-click menu, click-to-expand); clicks in the menu bar
+/// beside the notch and in the strip below it — over the browser tabs — fall through.
+final class PassthroughContentView: NSView {
+    var passesThroughClicks = false
+    /// The only region that stays clickable while collapsed, in this view's own
+    /// (non-flipped, bottom-left origin) coordinate space. Everything else falls
+    /// through. Empty means the whole view falls through.
+    var interactiveRect: NSRect = .zero
+
+    override func hitTest(_ point: NSPoint) -> NSView? {
+        guard passesThroughClicks else { return super.hitTest(point) }
+        // `point` is in the window's base coordinate system; map it into this view.
+        let local = convert(point, from: nil)
+        return interactiveRect.contains(local) ? super.hitTest(point) : nil
     }
 }
 
@@ -408,9 +600,9 @@ final class NotchWindow: NSWindow {
         super.init(contentRect: contentRect, styleMask: style, backing: backingStoreType, defer: flag)
         isOpaque = false
         backgroundColor = .clear
-        // Always interactive: while idle the window only covers the camera-notch
-        // dead zone (no menu-bar items live there), so it can receive file drags
-        // without blocking anything.
+        // Kept interactive at the window level; click pass-through while collapsed is
+        // handled per-hit by PassthroughContentView so drag-and-drop onto the notch
+        // still works (see its note). Toggling ignoresMouseEvents would kill drops.
         ignoresMouseEvents = false
         isMovableByWindowBackground = false
         level = .statusBar

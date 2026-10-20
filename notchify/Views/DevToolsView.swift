@@ -41,7 +41,9 @@ struct DevToolsPane: View {
     @State private var portChecked = false
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
+        // Spacing is tight on purpose: with a color picked and a port result showing,
+        // anything looser overflows the card's fixed pane height into the footer.
+        VStack(alignment: .leading, spacing: 8) {
             sectionLabel("ACTIONS")
             // Full-width toolbar: color picker, divider, generators, evenly spaced.
             HStack(spacing: 4) {
@@ -131,7 +133,7 @@ struct DevToolsPane: View {
                     Text("127.0.0.1:")
                         .font(.system(size: 12, weight: .medium, design: .monospaced))
                         .foregroundStyle(Color.ink.opacity(0.35))
-                    TextField("3000", text: $portText)
+                    TextField(Self.defaultPort, text: $portText)
                         .textFieldStyle(.plain)
                         .font(.system(size: 12, weight: .semibold, design: .monospaced))
                         .foregroundStyle(Color.ink.opacity(0.85))
@@ -155,7 +157,7 @@ struct DevToolsPane: View {
 
             if portChecked {
                 if portResults.isEmpty {
-                    Text("Nothing listening on port \(portText)")
+                    Text(verbatim: "Nothing listening on port " + (portText.isEmpty ? Self.defaultPort : portText))
                         .font(.system(size: 11, weight: .medium, design: .rounded))
                         .foregroundStyle(Color.ink.opacity(0.4))
                         .padding(.top, 2)
@@ -168,7 +170,7 @@ struct DevToolsPane: View {
                             Text(proc.command)
                                 .font(.system(size: 12, weight: .semibold, design: .rounded))
                                 .foregroundStyle(Color.ink.opacity(0.82))
-                            Text("\(proc.pid)")
+                            Text(verbatim: String(proc.pid))
                                 .font(.system(size: 11, weight: .medium, design: .monospaced))
                                 .foregroundStyle(Color.ink.opacity(0.4))
                             Spacer(minLength: 0)
@@ -181,7 +183,7 @@ struct DevToolsPane: View {
                             }
                             .buttonStyle(.plain)
                             .pointerCursor()
-                            .help("Kill PID \(proc.pid)")
+                            .help("Kill PID " + String(proc.pid))
                         }
                         .padding(.horizontal, 11)
                         .padding(.vertical, 7)
@@ -193,7 +195,10 @@ struct DevToolsPane: View {
     }
 
     private func checkPort() {
-        guard let port = Int(portText.trimmingCharacters(in: .whitespaces)), port > 0 else { return }
+        // An empty field shows the "3000" placeholder, so search that rather than
+        // silently doing nothing.
+        let typed = portText.trimmingCharacters(in: .whitespaces)
+        guard let port = Int(typed.isEmpty ? Self.defaultPort : typed), port > 0 else { return }
         PortPeek.processes(onPort: port) { results in
             portResults = results
             portChecked = true
@@ -219,6 +224,7 @@ struct DevToolsPane: View {
         (0..<bytes).map { _ in String(format: "%02x", UInt8.random(in: 0...255)) }.joined()
     }
 
+    private static let defaultPort = "3000"
     private static let lorem = "Lorem ipsum dolor sit amet, consectetur adipiscing elit, sed do eiusmod tempor incididunt ut labore et dolore magna aliqua."
 
 }
@@ -282,8 +288,12 @@ enum ScreenColorPicker {
     static func pick(_ completion: @escaping (NSColor?) -> Void) {
         let s = NSColorSampler()
         sampler = s   // hold a reference until the async selection returns
+        // The cursor leaves the card to sample; tell the window to stay open so the
+        // picked color is still on screen afterwards.
+        NotificationCenter.default.post(name: .notchSamplingBegan, object: nil)
         s.show { color in
             sampler = nil
+            NotificationCenter.default.post(name: .notchSamplingEnded, object: nil)
             completion(color)
         }
     }
