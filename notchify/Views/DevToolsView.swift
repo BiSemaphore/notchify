@@ -133,7 +133,7 @@ struct DevToolsPane: View {
                     Text("127.0.0.1:")
                         .font(.system(size: 12, weight: .medium, design: .monospaced))
                         .foregroundStyle(Color.ink.opacity(0.35))
-                    TextField("3000", text: $portText)
+                    TextField(Self.defaultPort, text: $portText)
                         .textFieldStyle(.plain)
                         .font(.system(size: 12, weight: .semibold, design: .monospaced))
                         .foregroundStyle(Color.ink.opacity(0.85))
@@ -157,7 +157,7 @@ struct DevToolsPane: View {
 
             if portChecked {
                 if portResults.isEmpty {
-                    Text("Nothing listening on port \(portText)")
+                    Text(verbatim: "Nothing listening on port " + (portText.isEmpty ? Self.defaultPort : portText))
                         .font(.system(size: 11, weight: .medium, design: .rounded))
                         .foregroundStyle(Color.ink.opacity(0.4))
                         .padding(.top, 2)
@@ -195,7 +195,10 @@ struct DevToolsPane: View {
     }
 
     private func checkPort() {
-        guard let port = Int(portText.trimmingCharacters(in: .whitespaces)), port > 0 else { return }
+        // An empty field shows the "3000" placeholder, so search that rather than
+        // silently doing nothing.
+        let typed = portText.trimmingCharacters(in: .whitespaces)
+        guard let port = Int(typed.isEmpty ? Self.defaultPort : typed), port > 0 else { return }
         PortPeek.processes(onPort: port) { results in
             portResults = results
             portChecked = true
@@ -221,6 +224,7 @@ struct DevToolsPane: View {
         (0..<bytes).map { _ in String(format: "%02x", UInt8.random(in: 0...255)) }.joined()
     }
 
+    private static let defaultPort = "3000"
     private static let lorem = "Lorem ipsum dolor sit amet, consectetur adipiscing elit, sed do eiusmod tempor incididunt ut labore et dolore magna aliqua."
 
 }

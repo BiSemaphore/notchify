@@ -17,6 +17,8 @@ All notable changes to notchify are documented here. Versions follow
   could not be read or copied as a PID. They now show as plain numbers.
 - **Tools tab layout.** With a color picked and a port result showing, the result row
   ran into the footer and sat under the wordmark and the settings gear.
+- **Port Peek with an empty field.** The field shows `3000` as its placeholder, but
+  searching with it empty did nothing. It now checks port 3000, the port it shows.
 
 ## [0.2.0] - 2026-06-25
 
