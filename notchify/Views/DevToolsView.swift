@@ -41,7 +41,9 @@ struct DevToolsPane: View {
     @State private var portChecked = false
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
+        // Spacing is tight on purpose: with a color picked and a port result showing,
+        // anything looser overflows the card's fixed pane height into the footer.
+        VStack(alignment: .leading, spacing: 8) {
             sectionLabel("ACTIONS")
             // Full-width toolbar: color picker, divider, generators, evenly spaced.
             HStack(spacing: 4) {

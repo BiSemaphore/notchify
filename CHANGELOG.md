@@ -15,6 +15,8 @@ All notable changes to notchify are documented here. Versions follow
   (`python3.1` for `python3.12`). They now show in full, spaces included.
 - **Port Peek PIDs.** PIDs showed with a thousands separator (`47,721`), so they
   could not be read or copied as a PID. They now show as plain numbers.
+- **Tools tab layout.** With a color picked and a port result showing, the result row
+  ran into the footer and sat under the wordmark and the settings gear.
 
 ## [0.2.0] - 2026-06-25
 
